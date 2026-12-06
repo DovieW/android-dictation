@@ -9,7 +9,8 @@ that can dictate into your current app with the keyboard you already use.
    off if you only want the popup during dictation.
 3. With the phone unlocked, hold Volume Down for about half a second and release. Hold and release
    again, or tap the popup, to finish. The popup goes away when the session ends. The transcript
-   goes to the field with input focus at delivery time, with the clipboard as a fallback.
+   goes to the field with input focus at delivery time. It can also fill a single visible text field
+   when none has focus. If the destination is unclear or the app rejects the write, paste from the clipboard.
 
 To change providers or dictation settings, long-press the launcher icon and choose **Dictation settings**.
 

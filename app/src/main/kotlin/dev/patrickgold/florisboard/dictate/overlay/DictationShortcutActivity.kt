@@ -47,7 +47,7 @@ class DictationShortcutActivity : ComponentActivity() {
         }
         registerSettingsShortcut()
         when {
-            !prefs.internal.isImeSetUp.get() -> {
+            !intent.getBooleanExtra(EXTRA_HARDWARE_SHORTCUT, false) && !prefs.internal.isImeSetUp.get() -> {
                 startActivity(
                     Intent(this, FlorisAppActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -87,5 +87,9 @@ class DictationShortcutActivity : ComponentActivity() {
             .setIntent(Intent(Intent.ACTION_VIEW, null, this, FlorisAppActivity::class.java))
             .build()
         shortcuts.addDynamicShortcuts(listOf(settings))
+    }
+
+    companion object {
+        internal const val EXTRA_HARDWARE_SHORTCUT = "hardwareShortcut"
     }
 }

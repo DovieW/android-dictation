@@ -141,4 +141,22 @@ class DictationTargetTest {
         // …while focusing the toolbar does find its own field, so the walk itself still works.
         assertEquals(urlBar, target(chrome.children[0]))
     }
+
+    @Test
+    fun `an unfocused composer can be the only editable field on screen`() {
+        val window = Node("window", children = listOf(Node("toolbar"), Node("body", children = listOf(text))))
+        assertEquals(text, DictateAccessibilityService.singleEditableInWindow(window, Node::editable, Node::children))
+    }
+
+    @Test
+    fun `an unfocused shortcut leaves two possible fields alone`() {
+        val window = Node("window", children = listOf(Node("toolbar", children = listOf(urlBar)), text))
+        assertNull(DictateAccessibilityService.singleEditableInWindow(window, Node::editable, Node::children))
+    }
+
+    @Test
+    fun `an incomplete search never chooses the first field encountered`() {
+        val window = Node("window", children = listOf(text, Node("body", children = listOf(urlBar))))
+        assertNull(DictateAccessibilityService.singleEditableInWindow(window, Node::editable, Node::children, maxNodes = 2))
+    }
 }

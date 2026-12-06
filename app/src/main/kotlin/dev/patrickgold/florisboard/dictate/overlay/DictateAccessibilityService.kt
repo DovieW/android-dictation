@@ -89,8 +89,11 @@ class DictateAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var shortcutInProgress = false
+    @Volatile
+    private var shortcutUsedUnfocusedField = false
 
     internal fun beginShortcut() {
+        shortcutUsedUnfocusedField = false
         shortcutInProgress = true
     }
 
@@ -100,19 +103,12 @@ class DictateAccessibilityService : AccessibilityService() {
 
     private fun shortcutTarget(): ShortcutTarget? {
         val pkg = currentAppPackage() ?: return null
-        if (!BubbleApps.allows(
-                prefs.dictate.floatingButtonAppScope.get(),
-                prefs.dictate.floatingButtonApps.get().toSet(),
-                pkg,
-            )
-        ) return null
+        if (!allowsShortcutIn(pkg)) return null
         val node = dictationTarget(requireFocus = true)?.takeIf {
             it.packageName?.toString() == pkg || isInsideImeWindow(it)
         }
         if (node?.isPassword == true) return null
-        val editor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && isInputStarted()) {
-            inputMethod?.currentInputEditorInfo?.takeIf { it.packageName == pkg }
-        } else null
+        val editor = currentTextEditor()?.takeIf { it.packageName == pkg }
         when (editor?.let { InputAttributes.wrap(it.inputType).variation }) {
             InputAttributes.Variation.PASSWORD,
             InputAttributes.Variation.VISIBLE_PASSWORD,
@@ -121,6 +117,78 @@ class DictateAccessibilityService : AccessibilityService() {
         }
         if (node == null && editor == null) return null
         return ShortcutTarget(pkg, node, editor?.fieldId)
+    }
+
+    private fun allowsShortcutIn(pkg: String): Boolean = BubbleApps.allows(
+        prefs.dictate.floatingButtonAppScope.get(),
+        prefs.dictate.floatingButtonApps.get().toSet(),
+        pkg,
+    )
+
+    private fun currentTextEditor(): EditorInfo? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !isInputStarted()) return null
+        // Android can start a raw key connection for a window with no text editor.
+        return inputMethod?.currentInputEditorInfo?.takeUnless { it.inputType == EditorInfo.TYPE_NULL }
+    }
+
+    private fun hasActiveEditor(): Boolean =
+        dictationTarget(requireFocus = true) != null || currentTextEditor() != null
+
+    private fun focusedAppWindow(): AccessibilityWindowInfo? = windows.firstOrNull {
+        it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
+    }
+
+    private fun commitToOnlyVisibleField(text: String): Boolean {
+        if (hasActiveEditor()) return false
+        val root = focusedAppWindow()?.root ?: return false
+        val pkg = root.packageName?.toString() ?: return false
+        if (!allowsShortcutIn(pkg)) return false
+        val target = singleEditableInWindow(
+            root,
+            editable = { it.isVisibleToUser && it.isEnabled && it.isLikelyEditable() },
+            children = { node -> (0 until node.childCount).mapNotNull { node.getChild(it) } },
+        ) ?: return false
+        if (target.packageName?.toString() != pkg || !target.isUnfocusedDictationField()) return false
+        val raw = target.text?.toString()
+        val before = when {
+            target.isShowingHintText -> ""
+            raw == null || (raw.isNotEmpty() && raw == target.hintText?.toString()) -> return false
+            else -> raw
+        }
+        val separator = if (before.lastOrNull()?.isWhitespace() == false &&
+            text.firstOrNull()?.isLetterOrDigit() == true
+        ) " " else ""
+        val updated = before + separator + text
+        if (target.maxTextLength >= 0 && updated.length > target.maxTextLength) return false
+        if (hasActiveEditor() || focusedAppWindow()?.id != target.windowId ||
+            !target.refresh() || !target.isUnfocusedDictationField() ||
+            target.text?.toString() != raw || target.editableText() != before
+        ) return false
+
+        val writtenAt = SystemClock.uptimeMillis()
+        val landed = setNodeText(target, updated) && landedInField(
+            target, before, null, text.length, writtenAt, writtenAt + COMMIT_BUDGET_MS,
+        )
+        if (landed) {
+            shortcutUsedUnfocusedField = true
+            logCommit("setText", "unfocused", text.length)
+        }
+        return landed
+    }
+
+    private fun AccessibilityNodeInfo.isUnfocusedDictationField(): Boolean {
+        if (!isVisibleToUser || !isEnabled || isFocused || isPassword ||
+            AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT !in actionList
+        ) return false
+        val attributes = InputAttributes.wrap(inputType)
+        val id = viewIdResourceName.orEmpty().substringAfterLast('/').lowercase()
+        return attributes.type in setOf(InputAttributes.Type.TEXT, InputAttributes.Type.NULL) &&
+            attributes.variation !in setOf(
+                InputAttributes.Variation.FILTER, InputAttributes.Variation.URI,
+                InputAttributes.Variation.EMAIL_ADDRESS, InputAttributes.Variation.WEB_EMAIL_ADDRESS,
+                InputAttributes.Variation.PASSWORD, InputAttributes.Variation.VISIBLE_PASSWORD,
+                InputAttributes.Variation.WEB_PASSWORD,
+            ) && listOf("url_bar", "address_bar", "omnibox", "search").none(id::contains)
     }
 
     /** Listens for the display going dark and coming back; see [refreshScreenState] for why (#269). */
@@ -258,7 +326,12 @@ class DictateAccessibilityService : AccessibilityService() {
             VolumeDownGesture.Release.CANCELLED -> return
         }
         runCatching {
-            startActivity(Intent(this, activity).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+            startActivity(Intent(this, activity).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                if (release == VolumeDownGesture.Release.HOLD) {
+                    putExtra(DictationShortcutActivity.EXTRA_HARDWARE_SHORTCUT, true)
+                }
+            })
         }.onFailure { Log.w(LOG_TAG, "Could not open the Volume Down shortcut", it) }
     }
 
@@ -553,11 +626,17 @@ class DictateAccessibilityService : AccessibilityService() {
      * Falls back to appending at the end when the field reports no usable selection. Returns true when
      * the field accepted the change — some custom/legacy views do not support `ACTION_SET_TEXT`.
      */
-    private fun commitTextIntoFocused(text: String, verify: Boolean = true): Boolean {
+    private fun commitTextIntoFocused(
+        text: String,
+        verify: Boolean = true,
+        allowUnfocused: Boolean = false,
+    ): Boolean {
         if (text.isEmpty()) return true // silence: nothing to insert — a no-op is a success, not a failure.
         // Resolve at delivery time. If focus moves again during verification or retry, the
         // clipboard fallback can recover the text without writing to a second field.
-        val shortcutEditor = if (shortcutInProgress) shortcutTarget() ?: return false else null
+        val shortcutEditor = if (shortcutInProgress) {
+            shortcutTarget() ?: return allowUnfocused && commitToOnlyVisibleField(text)
+        } else null
 
         // The ceiling on everything this call may wait for. commitOutput runs on the main thread, so it
         // exists to bound how long the UI is blocked — but it is only a *ceiling*: each verification
@@ -1094,10 +1173,7 @@ class DictateAccessibilityService : AccessibilityService() {
         val start = content.start.coerceIn(0, existing.length)
         val end = content.end.coerceIn(start, existing.length)
         val newText = existing.substring(0, start) + text + existing.substring(end)
-        val setArgs = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
-        }
-        val ok = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setArgs)
+        val ok = setNodeText(node, newText)
         if (ok) {
             val cursor = start + text.length
             val selArgs = Bundle().apply {
@@ -1108,6 +1184,11 @@ class DictateAccessibilityService : AccessibilityService() {
         }
         return ok
     }
+
+    private fun setNodeText(node: AccessibilityNodeInfo, text: String): Boolean =
+        node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        })
 
     /**
      * Inserts [text] by putting it on the clipboard and performing [AccessibilityNodeInfo.ACTION_PASTE]
@@ -1275,7 +1356,11 @@ class DictateAccessibilityService : AccessibilityService() {
      * dictation into the same field noticed and recovered through the node.
      */
     private fun commitPreviewFinalOnFocused(finalText: String): Boolean {
-        val landed = applyPreviewDiff(previewShown, finalText, verify = true)
+        val landed = if (previewShown.isEmpty()) {
+            commitTextIntoFocused(finalText, allowUnfocused = true)
+        } else {
+            applyPreviewDiff(previewShown, finalText, verify = true)
+        }
         previewShown = ""
         lastPreviewMs = 0L
         return landed
@@ -1367,6 +1452,7 @@ class DictateAccessibilityService : AccessibilityService() {
      * went into, which is the staleness #161 fixed for the insert but not for Enter.
      */
     private fun performEnterOnFocused(): Boolean {
+        if (shortcutInProgress && shortcutUsedUnfocusedField) return false
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return commitTextIntoFocused("\n")
         val node = dictationTarget()
         if (node != null &&
@@ -1636,6 +1722,28 @@ class DictateAccessibilityService : AccessibilityService() {
             }
             return descend(node, 0) ?: firstEditable.takeUnless { requireFocus }
         }
+
+        /** Only choose a field when the search can establish that it is the sole candidate. */
+        internal fun <N : Any> singleEditableInWindow(
+            root: N,
+            editable: (N) -> Boolean,
+            children: (N) -> List<N>,
+            maxNodes: Int = 160,
+        ): N? {
+            val pending = ArrayDeque(listOf(root))
+            var remaining = maxNodes
+            var candidate: N? = null
+            while (pending.isNotEmpty() && remaining > 0) {
+                val node = pending.removeFirst()
+                remaining--
+                if (editable(node)) {
+                    if (candidate != null) return null
+                    candidate = node
+                }
+                pending.addAll(children(node))
+            }
+            return candidate.takeIf { pending.isEmpty() }
+        }
         // Debounce window for focus re-checks so a typing burst triggers at most one focused-node fetch.
         private const val FOCUS_UPDATE_DEBOUNCE_MS = 150L
         // How long after the bubble changed one of its own windows a windows-changed event still counts
@@ -1701,11 +1809,10 @@ class DictateAccessibilityService : AccessibilityService() {
         private fun focusedEditor() = instance?.takeIf { !it.shortcutInProgress || it.shortcutTarget() != null }
 
         /**
-         * Inserts [text] into the focused editable field via the running service, returning true on
-         * success. Returns false when the service is not running or no editable field is focused.
+         * Inserts [text] at the current focus, or into the only visible field for a hardware shortcut.
          */
         fun injectText(text: String, verify: Boolean = true): Boolean =
-            focusedEditor()?.commitTextIntoFocused(text, verify) ?: false
+            instance?.commitTextIntoFocused(text, verify, allowUnfocused = true) ?: false
 
         /** The selection in the focused field, or empty when the service is unavailable. */
         fun selectedText(): String = focusedEditor()?.selectedTextOfFocused() ?: ""
@@ -1736,7 +1843,7 @@ class DictateAccessibilityService : AccessibilityService() {
 
         /** Replace the live preview with the finished/reworded [finalText] (unthrottled). */
         fun commitPreviewFinal(finalText: String): Boolean =
-            focusedEditor()?.commitPreviewFinalOnFocused(finalText) ?: false
+            instance?.commitPreviewFinalOnFocused(finalText) ?: false
 
         /** Remove the live preview entirely (recording cancelled). */
         fun clearPreview() { focusedEditor()?.clearPreviewOnFocused() }
