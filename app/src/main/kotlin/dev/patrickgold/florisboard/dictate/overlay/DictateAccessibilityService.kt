@@ -40,6 +40,7 @@ import dev.patrickgold.florisboard.BuildConfig
 import dev.patrickgold.florisboard.R
 import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import dev.patrickgold.florisboard.dictate.DictateController
+import dev.patrickgold.florisboard.ime.editor.InputAttributes
 import dev.patrickgold.florisboard.lib.devtools.flogDebug
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -76,42 +77,40 @@ class DictateAccessibilityService : AccessibilityService() {
         val editorId: Int?,
     )
 
-    private data class ShortcutSession(val target: ShortcutTarget?)
-
     @Volatile
-    private var shortcutSession: ShortcutSession? = null
+    private var shortcutInProgress = false
 
     internal fun beginShortcut() {
-        shortcutSession = ShortcutSession(shortcutTarget())
+        shortcutInProgress = true
     }
 
     internal fun endShortcut() {
-        shortcutSession = null
+        shortcutInProgress = false
     }
 
     private fun shortcutTarget(): ShortcutTarget? {
-        val pkg = currentAppPackage()?.takeUnless { it == packageName } ?: return null
+        val pkg = currentAppPackage() ?: return null
         if (!BubbleApps.allows(
                 prefs.dictate.floatingButtonAppScope.get(),
                 prefs.dictate.floatingButtonApps.get().toSet(),
                 pkg,
             )
         ) return null
-        val node = dictationTarget()?.takeIf { it.packageName?.toString() == pkg }
+        val node = dictationTarget(requireFocus = true)?.takeIf {
+            it.packageName?.toString() == pkg || isInsideImeWindow(it)
+        }
         if (node?.isPassword == true) return null
-        val editor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val editor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && isInputStarted()) {
             inputMethod?.currentInputEditorInfo?.takeIf { it.packageName == pkg }
         } else null
+        when (editor?.let { InputAttributes.wrap(it.inputType).variation }) {
+            InputAttributes.Variation.PASSWORD,
+            InputAttributes.Variation.VISIBLE_PASSWORD,
+            InputAttributes.Variation.WEB_PASSWORD -> return null
+            else -> Unit
+        }
         if (node == null && editor == null) return null
         return ShortcutTarget(pkg, node, editor?.fieldId)
-    }
-
-    private fun canUseShortcutTarget(): Boolean {
-        val session = shortcutSession ?: return true
-        val original = session.target ?: return false
-        val current = shortcutTarget() ?: return false
-        if (current.packageName != original.packageName) return false
-        return if (original.node != null) current.node == original.node else current.editorId == original.editorId
     }
 
     /** Listens for the display going dark and coming back; see [refreshScreenState] for why (#269). */
@@ -300,12 +299,14 @@ class DictateAccessibilityService : AccessibilityService() {
     private fun editableUnderFocus(
         focused: AccessibilityNodeInfo?,
         preferFocused: Boolean = false,
+        requireFocus: Boolean = false,
     ): AccessibilityNodeInfo? =
         targetUnderFocus(
             focused = focused,
             editable = { it.isLikelyEditable() },
             children = { node -> (0 until node.childCount).mapNotNull { node.getChild(it) } },
-            hasFocus = if (preferFocused) ({ it.isFocused }) else null,
+            hasFocus = if (preferFocused || requireFocus) ({ it.isFocused }) else null,
+            requireFocus = requireFocus,
         )
 
     /**
@@ -483,6 +484,9 @@ class DictateAccessibilityService : AccessibilityService() {
      */
     private fun commitTextIntoFocused(text: String, verify: Boolean = true): Boolean {
         if (text.isEmpty()) return true // silence: nothing to insert — a no-op is a success, not a failure.
+        // Resolve at delivery time. If focus moves again during verification or retry, the
+        // clipboard fallback can recover the text without writing to a second field.
+        val shortcutEditor = if (shortcutInProgress) shortcutTarget() ?: return false else null
 
         // The ceiling on everything this call may wait for. commitOutput runs on the main thread, so it
         // exists to bound how long the UI is blocked — but it is only a *ceiling*: each verification
@@ -508,7 +512,8 @@ class DictateAccessibilityService : AccessibilityService() {
         // Nothing here goes looking for a field the user is *not* in. That search is what put dictations in
         // Chrome's address bar (#310); see [dictationTarget].
         repeat(COMMIT_ATTEMPTS) { attempt ->
-            val target = dictationTarget()
+            if (shortcutEditor != null && shortcutEditor != shortcutTarget()) return false
+            val target = if (shortcutEditor == null) dictationTarget() else shortcutEditor.node
             if (target != null && !target.isFocused) {
                 // Only ever a node inside the focused subtree — [dictationTarget] cannot return anything
                 // else — so this asks a field that already has focus to admit it, which is what Compose
@@ -534,6 +539,7 @@ class DictateAccessibilityService : AccessibilityService() {
             val beforeText = if (verify) readNodeText(target) else null
             val before = if (verify && !viaNodeOnly) readBeforeCursor(text.length) else null
             val icWriteAt = SystemClock.uptimeMillis()
+            if (shortcutEditor != null && shortcutEditor != shortcutTarget()) return false
             if (!viaNodeOnly && commitViaInputConnection(text)) {
                 if (!verify ||
                     landedInField(target, beforeText, before, text.length, icWriteAt, commitDeadline)
@@ -568,6 +574,7 @@ class DictateAccessibilityService : AccessibilityService() {
             //    one mechanism that can invent text: it sends back the whole field, so anything it
             //    misread (WhatsApp's "Message" placeholder) is written in as if the user had said it.
             val setTextWriteAt = SystemClock.uptimeMillis()
+            if (shortcutEditor != null && shortcutEditor != shortcutTarget()) return false
             if (target != null && content != null && setTextOnFocused(target, text, content)) {
                 // ACTION_SET_TEXT returning true means the action was accepted, not that the text stuck —
                 // the same void-return problem one level down, and the reason this path used to report
@@ -587,6 +594,7 @@ class DictateAccessibilityService : AccessibilityService() {
             //    of an unproven rebuild instead of last. It costs a system clipboard notice, and that is
             //    the right trade: a notice beats a word the user never said.
             val pasteWriteAt = SystemClock.uptimeMillis()
+            if (shortcutEditor != null && shortcutEditor != shortcutTarget()) return false
             if (target != null && pasteIntoFocused(target, text)) {
                 if (!verify ||
                     landedInField(target, beforeText, null, text.length, pasteWriteAt, commitDeadline)
@@ -600,6 +608,7 @@ class DictateAccessibilityService : AccessibilityService() {
             // 4. Last resort: rebuild around what the node merely claims. Only reached when the field
             //    refuses everything else, and there a possible prepend still beats no insert at all.
             val lastResortWriteAt = SystemClock.uptimeMillis()
+            if (shortcutEditor != null && shortcutEditor != shortcutTarget()) return false
             if (target != null && content == null && setTextOnFocused(target, text, guessedContent(target))) {
                 if (!verify ||
                     landedInField(target, beforeText, null, text.length, lastResortWriteAt, commitDeadline)
@@ -663,11 +672,12 @@ class DictateAccessibilityService : AccessibilityService() {
      * so a dictation into a page's password field landed in its first text field instead. The password
      * check that keeps it out of the history asked the same wrong field.
      */
-    private fun dictationTarget(): AccessibilityNodeInfo? =
-        editableUnderFocus(findFocus(AccessibilityNodeInfo.FOCUS_INPUT), preferFocused = true)
+    private fun dictationTarget(requireFocus: Boolean = shortcutInProgress): AccessibilityNodeInfo? =
+        editableUnderFocus(findFocus(AccessibilityNodeInfo.FOCUS_INPUT), preferFocused = true, requireFocus = requireFocus)
             ?: editableUnderFocus(
                 rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT),
                 preferFocused = true,
+                requireFocus = requireFocus,
             )
 
     /**
@@ -1528,22 +1538,23 @@ class DictateAccessibilityService : AccessibilityService() {
             children: (N) -> List<N>,
             maxDepth: Int = MAX_EDITABLE_SEARCH_DEPTH,
             hasFocus: ((N) -> Boolean)? = null,
+            requireFocus: Boolean = false,
         ): N? {
             val node = focused ?: return null
-            if (editable(node)) return node
+            if (editable(node) && (!requireFocus || hasFocus?.invoke(node) == true)) return node
             var firstEditable: N? = null
             fun descend(from: N, depth: Int): N? {
                 if (depth >= maxDepth) return null
                 for (child in children(from)) {
                     if (editable(child)) {
-                        if (hasFocus == null || hasFocus(child)) return child
+                        if (hasFocus?.invoke(child) ?: !requireFocus) return child
                         if (firstEditable == null) firstEditable = child
                     }
                     descend(child, depth + 1)?.let { return it }
                 }
                 return null
             }
-            return descend(node, 0) ?: firstEditable
+            return descend(node, 0) ?: firstEditable.takeUnless { requireFocus }
         }
         // Debounce window for focus re-checks so a typing burst triggers at most one focused-node fetch.
         private const val FOCUS_UPDATE_DEBOUNCE_MS = 150L
@@ -1597,7 +1608,7 @@ class DictateAccessibilityService : AccessibilityService() {
         val screenOn: StateFlow<Boolean> = _screenOn.asStateFlow()
 
         val shortcutActive: Boolean
-            get() = instance?.shortcutSession != null
+            get() = instance?.shortcutInProgress == true
 
         private val _connected = MutableStateFlow(false)
         val connected: StateFlow<Boolean> = _connected.asStateFlow()
@@ -1607,7 +1618,7 @@ class DictateAccessibilityService : AccessibilityService() {
             instance?.bubble?.onShortcutInvoked()
         }
 
-        private fun focusedEditor() = instance?.takeIf { it.canUseShortcutTarget() }
+        private fun focusedEditor() = instance?.takeIf { !it.shortcutInProgress || it.shortcutTarget() != null }
 
         /**
          * Inserts [text] into the focused editable field via the running service, returning true on

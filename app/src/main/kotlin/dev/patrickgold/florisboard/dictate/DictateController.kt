@@ -3659,7 +3659,8 @@ object DictateController {
         var committed: Boolean
         // System voice input (#67) returns the whole result at once — no typewriter animation, which only
         // makes sense when we're the one typing into a visible field.
-        if (prefs.dictate.instantOutput.get() || outputTarget == OutputTarget.RECOGNITION_SERVICE) {
+        val shortcutOutput = outputTarget == OutputTarget.OVERLAY && DictateAccessibilityService.shortcutActive
+        if (shortcutOutput || prefs.dictate.instantOutput.get() || outputTarget == OutputTarget.RECOGNITION_SERVICE) {
             committed = writeToSink(sink, text)
         } else {
             val perChar = perCharDelayMs(prefs.dictate.outputSpeed.get())

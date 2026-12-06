@@ -34,13 +34,14 @@ class DictationTargetTest {
         val focused: Boolean = false,
     )
 
-    private fun target(focused: Node?, maxDepth: Int = 6, preferFocused: Boolean = false): Node? =
+    private fun target(focused: Node?, maxDepth: Int = 6, preferFocused: Boolean = false, requireFocus: Boolean = false): Node? =
         DictateAccessibilityService.targetUnderFocus(
             focused = focused,
             editable = { it.editable },
             children = { it.children },
             maxDepth = maxDepth,
-            hasFocus = if (preferFocused) ({ it.focused }) else null,
+            hasFocus = if (preferFocused || requireFocus) ({ it.focused }) else null,
+            requireFocus = requireFocus,
         )
 
     // Chrome, as reported: the toolbar's URL bar is a real editable node, the notepad in the page is a
@@ -98,6 +99,19 @@ class DictationTargetTest {
     fun `without a focused field the first one is still the target`() {
         val form = Node("form", children = listOf(text, password.copy(focused = false)))
         assertEquals(text, target(form, preferFocused = true))
+    }
+
+    @Test
+    fun `shortcut writes to the active field even if focus moved to another input`() {
+        val first = text.copy(focused = true)
+        val second = password.copy(focused = true)
+        assertEquals(first, target(Node("form", children = listOf(first, second.copy(focused = false))), requireFocus = true))
+        assertEquals(second, target(Node("form", children = listOf(first.copy(focused = false), second)), requireFocus = true))
+    }
+
+    @Test
+    fun `shortcut never guesses a field when neither is active`() {
+        assertNull(target(Node("form", children = listOf(text, password.copy(focused = false))), requireFocus = true))
     }
 
     @Test

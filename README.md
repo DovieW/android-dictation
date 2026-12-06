@@ -9,7 +9,8 @@ keyboard. The recording indicator appears during dictation and disappears when t
 2. In Good Lock → RegiStar, choose a Back-Tap action or Side-Key press and hold action. Set it to
    **Open app** and select **Dovie’s Dictation**.
 3. Place the cursor where you want the text and trigger the shortcut. Trigger it again or tap the
-   recording indicator to finish. If the original field is unavailable, paste from the clipboard.
+   recording indicator to finish. The transcript goes to the field with input focus at delivery time.
+   If no field is focused or the field refuses insertion, paste from the clipboard.
 
 To change providers or dictation settings, long-press the launcher icon and choose **Dictation settings**.
 
