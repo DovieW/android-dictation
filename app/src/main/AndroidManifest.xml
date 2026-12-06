@@ -246,6 +246,15 @@
             android:windowSoftInputMode="stateUnchanged|adjustNothing"
             android:theme="@android:style/Theme.Material.NoActionBar.TranslucentDecor" />
 
+        <receiver
+            android:name="dev.patrickgold.florisboard.dictate.overlay.KnoxSideKeyReceiver"
+            android:permission="com.samsung.android.knox.permission.KNOX_CUSTOM_SETTING"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.doview.dictation.action.KNOX_SIDE_KEY_PRESS"/>
+            </intent-filter>
+        </receiver>
+
         <!-- The launcher entry is also the entry point for Samsung RegiStar. -->
         <activity-alias
             android:name="dev.patrickgold.florisboard.SettingsLauncherAlias"

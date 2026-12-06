@@ -21,7 +21,7 @@ import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/** The app entry point used by RegiStar's Open app action. */
+/** Opens the dictation overlay while keeping the current editor focused. */
 class DictationShortcutActivity : ComponentActivity() {
     private val prefs by FlorisPreferenceStore
     private val requestMicrophone = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
