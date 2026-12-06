@@ -155,6 +155,17 @@ class DictationTargetTest {
     }
 
     @Test
+    fun `the Chrome address bar does not compete with a page editor`() {
+        val address = Node("com.android.chrome:id/url_bar", editable = true)
+        val window = Node("window", children = listOf(address, text))
+        assertEquals(text, DictateAccessibilityService.singleEditableInWindow(
+            window,
+            editable = { it.editable && !DictateAccessibilityService.isNavigationFieldId(it.name) },
+            children = Node::children,
+        ))
+    }
+
+    @Test
     fun `an incomplete search never chooses the first field encountered`() {
         val window = Node("window", children = listOf(text, Node("body", children = listOf(urlBar))))
         assertNull(DictateAccessibilityService.singleEditableInWindow(window, Node::editable, Node::children, maxNodes = 2))

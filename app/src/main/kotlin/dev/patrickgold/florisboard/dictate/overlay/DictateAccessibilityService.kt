@@ -145,20 +145,27 @@ class DictateAccessibilityService : AccessibilityService() {
         if (!allowsShortcutIn(pkg)) return false
         val target = singleEditableInWindow(
             root,
-            editable = { it.isVisibleToUser && it.isEnabled && it.isLikelyEditable() },
-            children = { node -> (0 until node.childCount).mapNotNull { node.getChild(it) } },
+            editable = { it.isVisibleToUser && it.isEnabled && it.isLikelyEditable() && !it.isNavigationField() },
+            children = { node ->
+                (0 until node.childCount).mapNotNull { node.getChild(it)?.takeIf { child -> child.isVisibleToUser } }
+            },
         ) ?: return false
         if (target.packageName?.toString() != pkg || !target.isUnfocusedDictationField()) return false
+        val landed = writeToUnfocusedNode(target, text) ?: focusAndWriteToEditor(target, text)
+        if (landed) shortcutUsedUnfocusedField = true
+        return landed
+    }
+
+    /** Null means no write was accepted and the same editor can safely be tried with focus. */
+    private fun writeToUnfocusedNode(target: AccessibilityNodeInfo, text: String): Boolean? {
+        if (AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT !in target.actionList) return null
         val raw = target.text?.toString()
         val before = when {
             target.isShowingHintText -> ""
-            raw == null || (raw.isNotEmpty() && raw == target.hintText?.toString()) -> return false
+            raw == null || (raw.isNotEmpty() && raw == target.hintText?.toString()) -> return null
             else -> raw
         }
-        val separator = if (before.lastOrNull()?.isWhitespace() == false &&
-            text.firstOrNull()?.isLetterOrDigit() == true
-        ) " " else ""
-        val updated = before + separator + text
+        val updated = before + draftSuffix(before, text)
         if (target.maxTextLength >= 0 && updated.length > target.maxTextLength) return false
         if (hasActiveEditor() || focusedAppWindow()?.id != target.windowId ||
             !target.refresh() || !target.isUnfocusedDictationField() ||
@@ -166,30 +173,81 @@ class DictateAccessibilityService : AccessibilityService() {
         ) return false
 
         val writtenAt = SystemClock.uptimeMillis()
-        val landed = setNodeText(target, updated) && landedInField(
+        if (!setNodeText(target, updated)) return null
+        val landed = landedInField(
             target, before, null, text.length, writtenAt, writtenAt + COMMIT_BUDGET_MS,
         )
-        if (landed) {
-            shortcutUsedUnfocusedField = true
-            logCommit("setText", "unfocused", text.length)
-        }
+        if (landed) logCommit("setText", "unfocused", text.length)
         return landed
     }
 
+    private fun focusAndWriteToEditor(target: AccessibilityNodeInfo, text: String): Boolean {
+        val focused = focusVisibleEditor(target) ?: return false
+        val content = resolveFieldContent(target, readWholeFieldFromConnection()) ?: return false
+        val end = content.text.length
+        val suffix = draftSuffix(content.text, text)
+        if (target.maxTextLength >= 0 && end + suffix.length > target.maxTextLength) return false
+        if (content.start != end || content.end != end) {
+            if (shortcutTarget() != focused || !setSelection(target, end, end)) return false
+        }
+        return commitTextIntoFocused(suffix, expectedFocusedNode = target)
+    }
+
+    private fun focusVisibleEditor(target: AccessibilityNodeInfo): ShortcutTarget? {
+        val actions = listOf(
+            AccessibilityNodeInfo.AccessibilityAction.ACTION_FOCUS,
+            AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK,
+        )
+        for (action in actions) {
+            if (hasActiveEditor() || focusedAppWindow()?.id != target.windowId ||
+                !target.refresh() || !target.isUnfocusedDictationField()
+            ) return null
+            if (action !in target.actionList || !target.performAction(action.id)) continue
+            val deadline = SystemClock.uptimeMillis() + VERIFY_WAIT_MS
+            var matchingEditor: ShortcutTarget? = null
+            do {
+                if (!shortcutInProgress || focusedAppWindow()?.id != target.windowId) return null
+                val focused = shortcutTarget()
+                if (focused?.node != null) {
+                    if (focused.node != target) return null
+                    matchingEditor = focused
+                    // Node focus can arrive before Android binds the new text input connection.
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || focused.editorId != null) {
+                        return focused
+                    }
+                } else {
+                    matchingEditor = null
+                }
+                SystemClock.sleep(VERIFY_POLL_MS)
+            } while (SystemClock.uptimeMillis() < deadline)
+            if (matchingEditor != null) return matchingEditor
+        }
+        return null
+    }
+
+    private fun draftSuffix(before: String, text: String): String =
+        if (before.lastOrNull()?.isWhitespace() == false && text.firstOrNull()?.isLetterOrDigit() == true) {
+            " $text"
+        } else text
+
     private fun AccessibilityNodeInfo.isUnfocusedDictationField(): Boolean {
         if (!isVisibleToUser || !isEnabled || isFocused || isPassword ||
-            AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT !in actionList
+            !isLikelyEditable() || isNavigationField()
         ) return false
         val attributes = InputAttributes.wrap(inputType)
-        val id = viewIdResourceName.orEmpty().substringAfterLast('/').lowercase()
         return attributes.type in setOf(InputAttributes.Type.TEXT, InputAttributes.Type.NULL) &&
             attributes.variation !in setOf(
-                InputAttributes.Variation.FILTER, InputAttributes.Variation.URI,
                 InputAttributes.Variation.EMAIL_ADDRESS, InputAttributes.Variation.WEB_EMAIL_ADDRESS,
                 InputAttributes.Variation.PASSWORD, InputAttributes.Variation.VISIBLE_PASSWORD,
                 InputAttributes.Variation.WEB_PASSWORD,
-            ) && listOf("url_bar", "address_bar", "omnibox", "search").none(id::contains)
+            )
     }
+
+    private fun AccessibilityNodeInfo.isNavigationField(): Boolean =
+        isNavigationFieldId(viewIdResourceName) || when (InputAttributes.wrap(inputType).variation) {
+            InputAttributes.Variation.FILTER, InputAttributes.Variation.URI -> true
+            else -> false
+        }
 
     /** Listens for the display going dark and coming back; see [refreshScreenState] for why (#269). */
     private var screenReceiver: BroadcastReceiver? = null
@@ -292,20 +350,28 @@ class DictateAccessibilityService : AccessibilityService() {
             KeyEvent.KEYCODE_VOLUME_DOWN -> Unit
             else -> return false
         }
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            return volumeDownGesture.keyDown(
-                event.deviceId, event.downTime, SystemClock.uptimeMillis(), event.repeatCount > 0,
-                canUseVolumeShortcut(),
-            )
-        }
-        if (event.action != KeyEvent.ACTION_UP) return false
-        val release = volumeDownGesture.keyUp(
-            event.deviceId, event.downTime, SystemClock.uptimeMillis(), event.isCanceled,
-        ) ?: return false
-        if (release != VolumeDownGesture.Release.CANCELLED) {
-            mainHandler.post {
-                if (canUseVolumeShortcut()) handleVolumeDownRelease(release)
+        val deviceId = event.deviceId
+        val downTime = event.downTime
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> when (volumeDownGesture.keyDown(
+                deviceId, downTime, event.repeatCount > 0, canUseVolumeShortcut(),
+            )) {
+                VolumeDownGesture.Down.STARTED -> mainHandler.postDelayed({
+                    if (volumeDownGesture.takeHold(deviceId, downTime) && canUseVolumeShortcut()) {
+                        handleVolumeDownShortcut(held = true)
+                    }
+                }, VolumeDownGesture.HOLD_MS)
+                VolumeDownGesture.Down.REPEAT -> Unit
+                VolumeDownGesture.Down.PASSTHROUGH -> return false
             }
+            KeyEvent.ACTION_UP -> when (volumeDownGesture.keyUp(deviceId, downTime, event.isCanceled)) {
+                VolumeDownGesture.Up.TAP -> mainHandler.post {
+                    if (canUseVolumeShortcut()) handleVolumeDownShortcut(held = false)
+                }
+                VolumeDownGesture.Up.CONSUMED -> Unit
+                VolumeDownGesture.Up.PASSTHROUGH -> return false
+            }
+            else -> return false
         }
         return true
     }
@@ -315,20 +381,16 @@ class DictateAccessibilityService : AccessibilityService() {
             getSystemService(PowerManager::class.java).isInteractive &&
             !getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
-    private fun handleVolumeDownRelease(release: VolumeDownGesture.Release) {
-        if (release == VolumeDownGesture.Release.TAP && Build.VERSION.SDK_INT < ANDROID_17_API) {
+    private fun handleVolumeDownShortcut(held: Boolean) {
+        if (!held && Build.VERSION.SDK_INT < ANDROID_17_API) {
             lowerVolume(getSystemService(AudioManager::class.java))
             return
         }
-        val activity = when (release) {
-            VolumeDownGesture.Release.HOLD -> DictationShortcutActivity::class.java
-            VolumeDownGesture.Release.TAP -> VolumeDownTapActivity::class.java
-            VolumeDownGesture.Release.CANCELLED -> return
-        }
+        val activity = if (held) DictationShortcutActivity::class.java else VolumeDownTapActivity::class.java
         runCatching {
             startActivity(Intent(this, activity).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                if (release == VolumeDownGesture.Release.HOLD) {
+                if (held) {
                     putExtra(DictationShortcutActivity.EXTRA_HARDWARE_SHORTCUT, true)
                 }
             })
@@ -630,6 +692,7 @@ class DictateAccessibilityService : AccessibilityService() {
         text: String,
         verify: Boolean = true,
         allowUnfocused: Boolean = false,
+        expectedFocusedNode: AccessibilityNodeInfo? = null,
     ): Boolean {
         if (text.isEmpty()) return true // silence: nothing to insert — a no-op is a success, not a failure.
         // Resolve at delivery time. If focus moves again during verification or retry, the
@@ -637,6 +700,7 @@ class DictateAccessibilityService : AccessibilityService() {
         val shortcutEditor = if (shortcutInProgress) {
             shortcutTarget() ?: return allowUnfocused && commitToOnlyVisibleField(text)
         } else null
+        if (expectedFocusedNode != null && shortcutEditor?.node != expectedFocusedNode) return false
 
         // The ceiling on everything this call may wait for. commitOutput runs on the main thread, so it
         // exists to bound how long the UI is blocked — but it is only a *ceiling*: each verification
@@ -1728,7 +1792,7 @@ class DictateAccessibilityService : AccessibilityService() {
             root: N,
             editable: (N) -> Boolean,
             children: (N) -> List<N>,
-            maxNodes: Int = 160,
+            maxNodes: Int = 600,
         ): N? {
             val pending = ArrayDeque(listOf(root))
             var remaining = maxNodes
@@ -1743,6 +1807,11 @@ class DictateAccessibilityService : AccessibilityService() {
                 pending.addAll(children(node))
             }
             return candidate.takeIf { pending.isEmpty() }
+        }
+
+        internal fun isNavigationFieldId(resourceId: String?): Boolean {
+            val id = resourceId.orEmpty().substringAfterLast('/').lowercase()
+            return listOf("url_bar", "address_bar", "omnibox", "search").any(id::contains)
         }
         // Debounce window for focus re-checks so a typing burst triggers at most one focused-node fetch.
         private const val FOCUS_UPDATE_DEBOUNCE_MS = 150L

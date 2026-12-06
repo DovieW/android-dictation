@@ -7,10 +7,11 @@ that can dictate into your current app with the keyboard you already use.
    an on-device model, and enable its accessibility service.
 2. Open **Dictation settings** and enable **Hold Volume Down**. Keep the **Floating button** setting
    off if you only want the popup during dictation.
-3. With the phone unlocked, hold Volume Down for about half a second and release. Hold and release
-   again, or tap the popup, to finish. The popup goes away when the session ends. The transcript
-   goes to the field with input focus at delivery time. It can also fill a single visible text field
-   when none has focus. If the destination is unclear or the app rejects the write, paste from the clipboard.
+3. With the phone unlocked, hold Volume Down for about half a second to start recording while the
+   button is still down. Hold it again, or tap the popup, to finish. The popup goes away when the
+   session ends. The transcript goes to the field with input focus at delivery time. If there is one
+   visible text field, Dovie’s Dictation can focus it when the app requires focus to insert text.
+   If the destination is unclear or the app rejects the write, paste from the clipboard.
 
 To change providers or dictation settings, long-press the launcher icon and choose **Dictation settings**.
 

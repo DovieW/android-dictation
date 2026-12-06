@@ -9,5 +9,5 @@
     <string name="dictation_shortcut_mic_unavailable">Couldn\'t start the microphone. Check microphone access in Settings.</string>
     <string name="dictation_shortcut_notification">Recording · use the shortcut again to finish</string>
     <string name="dictation_shortcut_volume_down_title">Hold Volume Down</string>
-    <string name="dictation_shortcut_volume_down_summary">Hold and release to start dictation. Hold and release again to finish. A tap lowers the volume.</string>
+    <string name="dictation_shortcut_volume_down_summary">Hold for half a second to start dictation. Hold again to finish. A tap lowers the volume.</string>
 </resources>

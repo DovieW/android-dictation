@@ -3,7 +3,6 @@ package dev.patrickgold.florisboard.dictate.overlay
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class VolumeDownGestureTest {
@@ -11,48 +10,64 @@ class VolumeDownGestureTest {
 
     @Test
     fun `a tap lowers the volume once`() {
-        assertTrue(gesture.keyDown(1, 1000, 2300, repeat = false, enabled = true))
-        assertEquals(VolumeDownGesture.Release.TAP, gesture.keyUp(1, 1000, 2849, cancelled = false))
-        assertNull(gesture.keyUp(1, 1000, 2849, cancelled = false))
+        assertEquals(VolumeDownGesture.Down.STARTED, gesture.keyDown(1, 1000, repeat = false, enabled = true))
+        assertEquals(VolumeDownGesture.Up.TAP, gesture.keyUp(1, 1000, cancelled = false))
+        assertFalse(gesture.takeHold(1, 1000))
+        assertEquals(VolumeDownGesture.Up.PASSTHROUGH, gesture.keyUp(1, 1000, cancelled = false))
     }
 
     @Test
-    fun `a held key including repeats triggers once when released`() {
-        assertTrue(gesture.keyDown(1, 1000, 1000, repeat = false, enabled = true))
-        assertTrue(gesture.keyDown(1, 1000, 1000, repeat = true, enabled = true))
-        assertEquals(VolumeDownGesture.Release.HOLD, gesture.keyUp(1, 1000, 1550, cancelled = false))
-        assertNull(gesture.keyUp(1, 1000, 1800, cancelled = false))
+    fun `each hold triggers once while down and release does nothing`() {
+        for (downTime in listOf(1000L, 2000L)) {
+            assertEquals(VolumeDownGesture.Down.STARTED, gesture.keyDown(1, downTime, repeat = false, enabled = true))
+            assertEquals(VolumeDownGesture.Down.REPEAT, gesture.keyDown(1, downTime, repeat = true, enabled = true))
+            assertTrue(gesture.takeHold(1, downTime))
+            assertEquals(VolumeDownGesture.Down.REPEAT, gesture.keyDown(1, downTime, repeat = true, enabled = true))
+            assertFalse(gesture.takeHold(1, downTime))
+            assertEquals(VolumeDownGesture.Up.CONSUMED, gesture.keyUp(1, downTime, cancelled = false))
+        }
     }
 
     @Test
     fun `an unclaimed down and its release pass through`() {
-        assertFalse(gesture.keyDown(1, 1000, 1000, repeat = false, enabled = false))
-        assertFalse(gesture.keyDown(1, 1000, 1000, repeat = true, enabled = true))
-        assertNull(gesture.keyUp(1, 1000, 2000, cancelled = false))
+        assertEquals(VolumeDownGesture.Down.PASSTHROUGH, gesture.keyDown(1, 1000, repeat = false, enabled = false))
+        assertEquals(VolumeDownGesture.Down.PASSTHROUGH, gesture.keyDown(1, 1000, repeat = true, enabled = true))
+        assertFalse(gesture.takeHold(1, 1000))
+        assertEquals(VolumeDownGesture.Up.PASSTHROUGH, gesture.keyUp(1, 1000, cancelled = false))
     }
 
     @Test
     fun `a system cancellation never adjusts volume or starts dictation`() {
-        assertTrue(gesture.keyDown(1, 1000, 1000, repeat = false, enabled = true))
-        assertEquals(VolumeDownGesture.Release.CANCELLED, gesture.keyUp(1, 1000, 1600, cancelled = true))
+        assertEquals(VolumeDownGesture.Down.STARTED, gesture.keyDown(1, 1000, repeat = false, enabled = true))
+        assertEquals(VolumeDownGesture.Up.CONSUMED, gesture.keyUp(1, 1000, cancelled = true))
+        assertFalse(gesture.takeHold(1, 1000))
     }
 
     @Test
     fun `a chord cancels a pending hold and leaves later single presses available`() {
-        assertTrue(gesture.keyDown(1, 1000, 1000, repeat = false, enabled = true))
+        assertEquals(VolumeDownGesture.Down.STARTED, gesture.keyDown(1, 1000, repeat = false, enabled = true))
         gesture.chordKey(2, 26, down = true)
-        assertEquals(VolumeDownGesture.Release.CANCELLED, gesture.keyUp(1, 1000, 1800, cancelled = false))
-        assertFalse(gesture.keyDown(1, 2000, 2000, repeat = false, enabled = true))
+        assertFalse(gesture.takeHold(1, 1000))
+        assertEquals(VolumeDownGesture.Up.CONSUMED, gesture.keyUp(1, 1000, cancelled = false))
+        assertEquals(VolumeDownGesture.Down.PASSTHROUGH, gesture.keyDown(1, 2000, repeat = false, enabled = true))
         gesture.chordKey(2, 26, down = false)
-        assertTrue(gesture.keyDown(1, 3000, 3000, repeat = false, enabled = true))
-        assertEquals(VolumeDownGesture.Release.HOLD, gesture.keyUp(1, 3000, 3600, cancelled = false))
+        assertEquals(VolumeDownGesture.Down.STARTED, gesture.keyDown(1, 3000, repeat = false, enabled = true))
+        assertTrue(gesture.takeHold(1, 3000))
     }
 
     @Test
     fun `a new down replaces a stale press when Android handled the earlier release`() {
-        assertTrue(gesture.keyDown(1, 1000, 1000, repeat = false, enabled = true))
-        assertTrue(gesture.keyDown(1, 2000, 2000, repeat = false, enabled = true))
-        assertNull(gesture.keyUp(1, 1000, 2100, cancelled = false))
-        assertEquals(VolumeDownGesture.Release.TAP, gesture.keyUp(1, 2000, 2100, cancelled = false))
+        assertEquals(VolumeDownGesture.Down.STARTED, gesture.keyDown(1, 1000, repeat = false, enabled = true))
+        assertEquals(VolumeDownGesture.Down.STARTED, gesture.keyDown(1, 2000, repeat = false, enabled = true))
+        assertFalse(gesture.takeHold(1, 1000))
+        assertEquals(VolumeDownGesture.Up.PASSTHROUGH, gesture.keyUp(1, 1000, cancelled = false))
+        assertEquals(VolumeDownGesture.Up.TAP, gesture.keyUp(1, 2000, cancelled = false))
+    }
+
+    @Test
+    fun `clearing the shortcut invalidates a pending hold`() {
+        assertEquals(VolumeDownGesture.Down.STARTED, gesture.keyDown(1, 1000, repeat = false, enabled = true))
+        gesture.clear()
+        assertFalse(gesture.takeHold(1, 1000))
     }
 }
