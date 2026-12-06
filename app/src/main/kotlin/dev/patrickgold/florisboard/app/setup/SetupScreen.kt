@@ -21,6 +21,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.Settings
 import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,9 +44,7 @@ import androidx.compose.material.icons.filled.Celebration
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -73,6 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -81,11 +81,11 @@ import androidx.core.content.ContextCompat
 import androidx.core.os.ConfigurationCompat
 import androidx.navigation.NavController
 import dev.patrickgold.florisboard.R
-import dev.patrickgold.florisboard.app.FlorisAppActivity
 import dev.patrickgold.florisboard.app.FlorisPreferenceModel
 import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import dev.patrickgold.florisboard.app.LocalNavController
 import dev.patrickgold.florisboard.dictate.cloud.DictateCloud
+import dev.patrickgold.florisboard.dictate.overlay.DictateAccessibilityService
 import dev.patrickgold.florisboard.dictate.ui.DictateWaveform
 import dev.patrickgold.florisboard.app.settings.dictate.ProviderSetupHandoff
 import dev.patrickgold.florisboard.app.settings.dictate.modelLanguagesAndSize
@@ -100,13 +100,10 @@ import dev.patrickgold.florisboard.dictate.provider.ProviderRegistry
 import dev.patrickgold.florisboard.dictate.provider.TranscriptionApi
 import dev.patrickgold.florisboard.lib.compose.FlorisScreen
 import dev.patrickgold.florisboard.lib.compose.FlorisScreenScope
-import dev.patrickgold.florisboard.lib.util.InputMethodUtils
-import dev.patrickgold.florisboard.lib.util.launchActivity
 import dev.patrickgold.florisboard.lib.util.launchUrl
 import dev.patrickgold.jetpref.datastore.model.collectAsState
 import dev.patrickgold.jetpref.datastore.ui.PreferenceUiScope
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.florisboard.lib.android.AndroidVersion
 import org.florisboard.lib.compose.FlorisBulletSpacer
@@ -132,8 +129,7 @@ fun SetupScreen() = FlorisScreen {
     val prefs by FlorisPreferenceStore
     val scope = rememberCoroutineScope()
 
-    val isFlorisBoardEnabled by InputMethodUtils.observeIsFlorisboardEnabled(foregroundOnly = true)
-    val isFlorisBoardSelected by InputMethodUtils.observeIsFlorisboardSelected(foregroundOnly = true)
+    val accessibilityEnabled by DictateAccessibilityService.connected.collectAsState()
     val hasNotificationPermission by prefs.internal.notificationPermissionState.collectAsState()
 
     // Dictate onboarding: the active transcription provider must have a usable key (or be keyless)
@@ -149,10 +145,6 @@ fun SetupScreen() = FlorisScreen {
         isProviderConfigured(accounts, activeProviderId) { LocalModelManager.isInstalled(context, it) }
     }
     var providerSkipped by rememberSaveable { mutableStateOf(false) }
-    // The floating-button step is optional and has no completion signal of its own, so (like the
-    // provider step) a flag lets the user move past it to the final page once they've decided.
-    var floatingButtonStepPassed by rememberSaveable { mutableStateOf(false) }
-
     val requestNotification =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
             scope.launch {
@@ -176,14 +168,11 @@ fun SetupScreen() = FlorisScreen {
         }
 
     content(
-        isFlorisBoardEnabled,
-        isFlorisBoardSelected,
+        accessibilityEnabled,
         isMicGranted,
         isProviderConfigured,
         providerSkipped,
         { providerSkipped = true },
-        floatingButtonStepPassed,
-        { floatingButtonStepPassed = true },
         accounts,
         context,
         navController,
@@ -239,14 +228,11 @@ internal fun isProviderConfigured(
 
 @Composable
 private fun FlorisScreenScope.content(
-    isFlorisBoardEnabled: Boolean,
-    isFlorisBoardSelected: Boolean,
+    accessibilityEnabled: Boolean,
     isMicGranted: Boolean,
     isProviderConfigured: Boolean,
     providerSkipped: Boolean,
     onSkipProvider: () -> Unit,
-    floatingButtonStepPassed: Boolean,
-    onPassFloatingButton: () -> Unit,
     accounts: ProviderAccounts,
     context: Context,
     navController: NavController,
@@ -257,14 +243,10 @@ private fun FlorisScreenScope.content(
 ) {
 
     fun targetStep(): Int = when {
-        !isFlorisBoardEnabled -> Steps.EnableIme.id
-        !isFlorisBoardSelected -> Steps.SelectIme.id
         !isMicGranted -> Steps.GrantMicPermission.id
         hasNotificationPermission == NotificationPermissionState.NOT_SET && AndroidVersion.ATLEAST_API33_T -> Steps.SelectNotification.id
         !isProviderConfigured && !providerSkipped -> Steps.SetUpProvider.id
-        // Land on the optional floating-button step first, only moving on to the final page once the
-        // user has explicitly decided to skip it or set it up.
-        !floatingButtonStepPassed -> Steps.FloatingButton.id
+        !accessibilityEnabled -> Steps.EnableAccessibility.id
         else -> Steps.FinishUp.id
     }
 
@@ -274,34 +256,12 @@ private fun FlorisScreenScope.content(
 
     content {
         LaunchedEffect(
-            isFlorisBoardEnabled, isFlorisBoardSelected, isMicGranted,
+            accessibilityEnabled, isMicGranted,
             hasNotificationPermission, isProviderConfigured, providerSkipped,
-            floatingButtonStepPassed,
         ) {
             stepState.setCurrentAuto(targetStep())
         }
 
-        // Below block allows to return from the system IME enabler activity
-        // as soon as it gets selected.
-        LaunchedEffect(Unit) {
-            while (true) {
-                delay(200L)
-                val isEnabled = InputMethodUtils.isFlorisboardEnabled(context)
-                if (stepState.getCurrentAuto().value == Steps.EnableIme.id &&
-                    stepState.getCurrentManual().value == -1 &&
-                    !isFlorisBoardEnabled &&
-                    !isFlorisBoardSelected &&
-                    hasNotificationPermission == NotificationPermissionState.NOT_SET &&
-                    isEnabled
-                ) {
-                    context.launchActivity(FlorisAppActivity::class) {
-                        it.flags = (Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-                            or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    }
-                }
-            }
-        }
         FlorisStepLayout(
             modifier = Modifier
                 .fillMaxSize()
@@ -315,7 +275,7 @@ private fun FlorisScreenScope.content(
             },
             steps = steps(
                 context, navController, requestNotification, requestMic,
-                isProviderConfigured, onSkipProvider, onPassFloatingButton, accounts, scope,
+                isProviderConfigured, onSkipProvider, accounts, scope,
             ),
             footer = {
                 footer(context)
@@ -353,7 +313,6 @@ private fun PreferenceUiScope<FlorisPreferenceModel>.steps(
     requestMic: ManagedActivityResultLauncher<String, Boolean>,
     isProviderConfigured: Boolean,
     onSkipProvider: () -> Unit,
-    onPassFloatingButton: () -> Unit,
     accounts: ProviderAccounts,
     scope: CoroutineScope,
 ): List<FlorisStep> {
@@ -396,31 +355,9 @@ private fun PreferenceUiScope<FlorisPreferenceModel>.steps(
 
     return listOfNotNull(
         FlorisStep(
-            id = Steps.EnableIme.id,
-            title = stringRes(R.string.setup__enable_ime__title),
-            // The app greets with its waveform rather than a keyboard glyph — the same animation the
-            // "What's new" tour opens with, so the two screens rhyme from the first second.
-            art = { SetupWelcomeWave() },
-        ) {
-            StepText(stringRes(R.string.setup__enable_ime__description))
-            StepButton(label = stringRes(R.string.setup__enable_ime__open_settings_btn)) {
-                InputMethodUtils.showImeEnablerActivity(context)
-            }
-        },
-        FlorisStep(
-            id = Steps.SelectIme.id,
-            title = stringRes(R.string.setup__select_ime__title),
-            icon = Icons.Default.SwapHoriz,
-        ) {
-            StepText(stringRes(R.string.setup__select_ime__description))
-            StepButton(label = stringRes(R.string.setup__select_ime__switch_keyboard_btn)) {
-                InputMethodUtils.showImePicker(context)
-            }
-        },
-        FlorisStep(
             id = Steps.GrantMicPermission.id,
             title = stringRes(R.string.setup__grant_mic_permission__title),
-            icon = Icons.Default.Mic,
+            art = { SetupWelcomeWave() },
         ) {
             StepText(stringRes(R.string.setup__grant_mic_permission__description))
             StepButton(stringRes(R.string.setup__grant_mic_permission__btn)) {
@@ -456,39 +393,15 @@ private fun PreferenceUiScope<FlorisPreferenceModel>.steps(
             )
         },
         FlorisStep(
-            id = Steps.FloatingButton.id,
-            title = stringRes(R.string.setup__floating_button__title),
+            id = Steps.EnableAccessibility.id,
+            title = stringRes(R.string.dictation_shortcut_accessibility_title),
             icon = Icons.Default.Adjust,
         ) {
-            StepText(stringRes(R.string.setup__floating_button__intro))
-            Spacer(modifier = Modifier.height(8.dp))
-            StepText(stringRes(R.string.setup__floating_button__accessibility_note))
-            Spacer(modifier = Modifier.height(8.dp))
             StepText(
-                text = stringRes(R.string.setup__floating_button__optional_note),
-                fontStyle = FontStyle.Italic,
+                stringResource(R.string.dictation_shortcut_accessibility_description, stringRes(R.string.floris_app_name)),
             )
-            StepButton(label = stringRes(R.string.setup__floating_button__btn)) {
-                // Finishing setup flips isImeSetUp, which resets the nav back stack to Home; the flag
-                // makes FlorisAppActivity continue on to the floating-button settings afterwards.
-                scope.launch {
-                    this@steps.prefs.internal.openFloatingButtonAfterSetup.set(true)
-                    this@steps.prefs.internal.isImeSetUp.set(true)
-                }
-                navController.navigate(Routes.Settings.Home) {
-                    popUpTo(Routes.Setup.Screen) { inclusive = true }
-                }
-            }
-            TextButton(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(top = 4.dp),
-                onClick = onPassFloatingButton,
-            ) {
-                Text(
-                    text = stringRes(R.string.setup__floating_button__skip_btn),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            StepButton(label = stringRes(R.string.dictation_shortcut_accessibility_button)) {
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
         },
         FlorisStep(
@@ -496,8 +409,8 @@ private fun PreferenceUiScope<FlorisPreferenceModel>.steps(
             title = stringRes(R.string.setup__finish_up__title),
             icon = Icons.Default.Celebration,
         ) {
-            StepText(stringRes(R.string.setup__finish_up__description_p1))
-            StepText(stringRes(R.string.setup__finish_up__description_p2))
+            StepText(stringResource(R.string.dictation_shortcut_ready_description, stringRes(R.string.floris_app_name)))
+            StepText(stringRes(R.string.dictation_shortcut_use_description))
             if (!isProviderConfigured) {
                 Spacer(modifier = Modifier.height(8.dp))
                 StepText(
@@ -1186,11 +1099,9 @@ private fun ChoiceCard(
 }
 
 private sealed class Steps(val id: Int) {
-    data object EnableIme : Steps(id = 1)
-    data object SelectIme : Steps(id = 2)
     data object GrantMicPermission : Steps(id = 3)
     data object SelectNotification : Steps(id = 4)
     data object SetUpProvider : Steps(id = 5)
-    data object FloatingButton : Steps(id = 6)
+    data object EnableAccessibility : Steps(id = 6)
     data object FinishUp : Steps(id = 7)
 }

@@ -92,7 +92,7 @@
              Bound only by the system via the BIND_ACCESSIBILITY_SERVICE permission. -->
         <service
             android:name="dev.patrickgold.florisboard.dictate.overlay.DictateAccessibilityService"
-            android:label="@string/dictate__accessibility_service_label"
+            android:label="@string/floris_app_name"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:foregroundServiceType="microphone"
             android:exported="true">
@@ -208,6 +208,10 @@
             android:theme="@style/FlorisAppTheme.Splash"
             android:exported="true">
             <intent-filter>
+                <action android:name="android.intent.action.APPLICATION_PREFERENCES" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
@@ -234,19 +238,26 @@
             </intent-filter>
         </activity>
 
-        <!-- Using an activity alias to disable/enable the app icon in the launcher -->
+        <activity
+            android:name="dev.patrickgold.florisboard.dictate.overlay.DictationShortcutActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.shortcut"
+            android:windowSoftInputMode="stateUnchanged|adjustNothing"
+            android:theme="@android:style/Theme.Material.NoActionBar.TranslucentDecor" />
+
+        <!-- The launcher entry is also the entry point for Samsung RegiStar. -->
         <activity-alias
             android:name="dev.patrickgold.florisboard.SettingsLauncherAlias"
             android:icon="@mipmap/app_icon"
             android:label="@string/floris_app_name"
             android:launchMode="singleTask"
             android:roundIcon="@mipmap/app_icon_round"
-            android:targetActivity="dev.patrickgold.florisboard.app.FlorisAppActivity"
+            android:targetActivity="dev.patrickgold.florisboard.dictate.overlay.DictationShortcutActivity"
             android:theme="@style/FlorisAppTheme.Splash"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
-                <action android:name="android.intent.action.APPLICATION_PREFERENCES" />
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity-alias>

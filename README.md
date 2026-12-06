@@ -1,3 +1,29 @@
+# Dovie’s Dictation
+
+Dovie’s Dictation is a fork of [Dictate Keyboard](https://github.com/DevEmperor/DictateKeyboard)
+that uses a Samsung RegiStar shortcut to dictate into your current app. It works with your regular
+keyboard. The recording indicator appears during dictation and disappears when the session ends.
+
+1. Open Dovie’s Dictation, grant microphone access, choose a transcription provider or download
+   an on-device model, and enable its accessibility service.
+2. In Good Lock → RegiStar, choose a Back-Tap action or Side-Key press and hold action. Set it to
+   **Open app** and select **Dovie’s Dictation**.
+3. Place the cursor where you want the text and trigger the shortcut. Trigger it again or tap the
+   recording indicator to finish. If the original field is unavailable, paste from the clipboard.
+
+To change providers or dictation settings, long-press the launcher icon and choose **Dictation settings**.
+
+To build a test APK, use JDK 17, Android SDK 36, and the NDK and CMake versions in
+`gradle/tools.versions.toml`.
+
+```sh
+tools/fetch-sherpa-onnx.sh
+tools/bergamot/build-android.sh
+./gradlew :app:assembleDebug
+```
+
+The original project documentation follows.
+
 <div align="center">
 
 <img src="img/Icon_512x512_2_round.png" alt="Dictate Keyboard logo" width="120">

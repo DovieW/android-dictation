@@ -46,6 +46,7 @@ class BubbleVisibilityTest {
         recognitionActive: Boolean = false,
         screenOn: Boolean = true,
         allowedInApp: Boolean = true,
+        shortcutActive: Boolean = false,
     ) = BubbleVisibility.shouldShow(
         enabled = enabled,
         focused = focused,
@@ -56,8 +57,18 @@ class BubbleVisibilityTest {
         recognitionActive = recognitionActive,
         screenOn = screenOn,
         allowedInApp = allowedInApp,
+        shortcutActive = shortcutActive,
     )
 
+    @Test
+    fun `a hardware shortcut shows an indicator only while dictating`() {
+        assertTrue(shown(state = recording, enabled = false, shortcutActive = true))
+        assertTrue(shown(state = transcribing, enabled = false, shortcutActive = true))
+        assertFalse(shown(focused = true, enabled = false))
+        assertFalse(shown(state = failed, focused = true, enabled = false, shortcutActive = true))
+        assertFalse(shown(state = recording, shortcutActive = true, screenOn = false))
+        assertFalse(shown(state = recording, shortcutActive = true, allowedInApp = false))
+    }
     @Test
     fun `a parked nudge does not keep the button on a screen with no field`() {
         assertFalse(shown(state = nudge))

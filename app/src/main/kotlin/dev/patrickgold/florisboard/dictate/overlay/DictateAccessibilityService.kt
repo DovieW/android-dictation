@@ -70,6 +70,50 @@ class DictateAccessibilityService : AccessibilityService() {
     private var isForeground = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private data class ShortcutTarget(
+        val packageName: String,
+        val node: AccessibilityNodeInfo?,
+        val editorId: Int?,
+    )
+
+    private data class ShortcutSession(val target: ShortcutTarget?)
+
+    @Volatile
+    private var shortcutSession: ShortcutSession? = null
+
+    internal fun beginShortcut() {
+        shortcutSession = ShortcutSession(shortcutTarget())
+    }
+
+    internal fun endShortcut() {
+        shortcutSession = null
+    }
+
+    private fun shortcutTarget(): ShortcutTarget? {
+        val pkg = currentAppPackage()?.takeUnless { it == packageName } ?: return null
+        if (!BubbleApps.allows(
+                prefs.dictate.floatingButtonAppScope.get(),
+                prefs.dictate.floatingButtonApps.get().toSet(),
+                pkg,
+            )
+        ) return null
+        val node = dictationTarget()?.takeIf { it.packageName?.toString() == pkg }
+        if (node?.isPassword == true) return null
+        val editor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            inputMethod?.currentInputEditorInfo?.takeIf { it.packageName == pkg }
+        } else null
+        if (node == null && editor == null) return null
+        return ShortcutTarget(pkg, node, editor?.fieldId)
+    }
+
+    private fun canUseShortcutTarget(): Boolean {
+        val session = shortcutSession ?: return true
+        val original = session.target ?: return false
+        val current = shortcutTarget() ?: return false
+        if (current.packageName != original.packageName) return false
+        return if (original.node != null) current.node == original.node else current.editorId == original.editorId
+    }
+
     /** Listens for the display going dark and coming back; see [refreshScreenState] for why (#269). */
     private var screenReceiver: BroadcastReceiver? = null
 
@@ -146,6 +190,7 @@ class DictateAccessibilityService : AccessibilityService() {
         refreshScreenState()
         bubble = DictateBubbleController(this).also { it.start() }
         updateEditableFocus()
+        _connected.value = true
     }
 
     /**
@@ -1277,6 +1322,8 @@ class DictateAccessibilityService : AccessibilityService() {
     private fun clearInstance() {
         if (instance === this) {
             instance = null
+            _connected.value = false
+            endShortcut()
             // A bubble dictation belongs to this service, and nothing else ends it now that the keyboard
             // window closing no longer does (#293). Before the bubble and the microphone foreground go,
             // so the recorder closes cleanly and the audio is kept rather than lost.
@@ -1300,9 +1347,10 @@ class DictateAccessibilityService : AccessibilityService() {
      * recording started from the floating button is allowed while the app is in the background. Promoting
      * an existing service sidesteps the "start a foreground service from the background" restriction.
      */
-    fun startMicForeground() {
-        if (isForeground) return
-        val notification = buildNotification(getString(R.string.dictate__overlay_notification_recording))
+    fun startMicForeground(shortcut: Boolean = false): Boolean {
+        if (isForeground) return true
+        val label = if (shortcut) R.string.dictation_shortcut_notification else R.string.dictate__overlay_notification_recording
+        val notification = buildNotification(getString(label))
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
@@ -1311,6 +1359,7 @@ class DictateAccessibilityService : AccessibilityService() {
             }
             isForeground = true
         }
+        return isForeground
     }
 
     /** Drops the microphone foreground state once the dictation has finished. */
@@ -1547,45 +1596,58 @@ class DictateAccessibilityService : AccessibilityService() {
          */
         val screenOn: StateFlow<Boolean> = _screenOn.asStateFlow()
 
+        val shortcutActive: Boolean
+            get() = instance?.shortcutSession != null
+
+        private val _connected = MutableStateFlow(false)
+        val connected: StateFlow<Boolean> = _connected.asStateFlow()
+
+
+        fun invokeShortcut() {
+            instance?.bubble?.onShortcutInvoked()
+        }
+
+        private fun focusedEditor() = instance?.takeIf { it.canUseShortcutTarget() }
+
         /**
          * Inserts [text] into the focused editable field via the running service, returning true on
          * success. Returns false when the service is not running or no editable field is focused.
          */
         fun injectText(text: String, verify: Boolean = true): Boolean =
-            instance?.commitTextIntoFocused(text, verify) ?: false
+            focusedEditor()?.commitTextIntoFocused(text, verify) ?: false
 
         /** The selection in the focused field, or empty when the service is unavailable. */
-        fun selectedText(): String = instance?.selectedTextOfFocused() ?: ""
+        fun selectedText(): String = focusedEditor()?.selectedTextOfFocused() ?: ""
 
         /** The full text of the focused field, or empty when the service is unavailable. */
-        fun fullText(): String = instance?.fullTextOfFocused() ?: ""
+        fun fullText(): String = focusedEditor()?.fullTextOfFocused() ?: ""
 
         /** Whether the focused field is a password field; false when the service is unavailable. */
         fun focusedFieldIsPassword(): Boolean = instance?.focusedFieldIsPasswordNow() ?: false
 
         /** Selects the whole focused field; false when the service is unavailable. */
-        fun selectAll(): Boolean = instance?.selectAllInFocused() ?: false
+        fun selectAll(): Boolean = focusedEditor()?.selectAllInFocused() ?: false
 
         /** Text in front of the focused field's cursor; null when it cannot be read or there is no service. */
-        fun textBeforeCursor(length: Int): String? = instance?.textBeforeCursorOfFocused(length)
+        fun textBeforeCursor(length: Int): String? = focusedEditor()?.textBeforeCursorOfFocused(length)
 
         /** Up to [length] characters behind the focused field's cursor; null when unknown (#476). */
-        fun textAfterCursor(length: Int): String? = instance?.textAfterCursorOfFocused(length)
+        fun textAfterCursor(length: Int): String? = focusedEditor()?.textAfterCursorOfFocused(length)
 
         /** Presses Enter / the editor action on the focused field; false when unavailable. */
-        fun performEnter(): Boolean = instance?.performEnterOnFocused() ?: false
+        fun performEnter(): Boolean = focusedEditor()?.performEnterOnFocused() ?: false
 
         /** Removes the last inserted [text] from the focused field (undo, #133); false when unavailable. */
-        fun deleteLastText(text: String): Boolean = instance?.deleteLastTextFromFocused(text) ?: false
+        fun deleteLastText(text: String): Boolean = focusedEditor()?.deleteLastTextFromFocused(text) ?: false
 
         /** Real-time overlay preview (#128): throttled live update of the streamed text into the field. */
-        fun setPreview(full: String) { instance?.setPreviewThrottled(full) }
+        fun setPreview(full: String) { focusedEditor()?.setPreviewThrottled(full) }
 
         /** Replace the live preview with the finished/reworded [finalText] (unthrottled). */
         fun commitPreviewFinal(finalText: String): Boolean =
-            instance?.commitPreviewFinalOnFocused(finalText) ?: false
+            focusedEditor()?.commitPreviewFinalOnFocused(finalText) ?: false
 
         /** Remove the live preview entirely (recording cancelled). */
-        fun clearPreview() { instance?.clearPreviewOnFocused() }
+        fun clearPreview() { focusedEditor()?.clearPreviewOnFocused() }
     }
 }

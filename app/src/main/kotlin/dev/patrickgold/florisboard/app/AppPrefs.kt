@@ -1490,13 +1490,6 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
             key = "internal__is_ime_set_up",
             default = false,
         )
-        // One-shot signal set by the onboarding's optional floating-button step: completing setup flips
-        // [isImeSetUp], which rebuilds the nav graph and resets the back stack to Home; this flag lets
-        // FlorisAppActivity then navigate on to the floating-button settings once that reset has settled.
-        val openFloatingButtonAfterSetup = boolean(
-            key = "internal__open_floating_button_after_setup",
-            default = false,
-        )
         // Newline-separated most-recent settings-search queries (newest first), for the search screen's
         // recent-search chips (issue #187).
         val settingsSearchHistory = string(

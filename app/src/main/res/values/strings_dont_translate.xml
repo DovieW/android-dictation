@@ -1,7 +1,6 @@
 <resources>
-    <item name="floris_app_name" translatable="false" type="string">@string/app_name</item>
-    <!-- Full product name for prose/About/Setup; launcher label stays the short app_name ("Dictate"). -->
-    <string name="app_name_full" translatable="false">Dictate Keyboard</string>
+    <string name="floris_app_name" translatable="false">Dovie\'s Dictation</string>
+    <item name="app_name_full" translatable="false" type="string">@string/floris_app_name</item>
 
     <!--
         Dictate-branded URLs. Keys keep the historic `florisboard__` prefix so the many references in
@@ -9,7 +8,7 @@
         user guide on the GitHub wiki; a renamed wiki page breaks them, so rename with care.
     -->
     <string name="dictate__wiki_url" translatable="false">https://github.com/DevEmperor/DictateKeyboard/wiki</string>
-    <string name="florisboard__repo_url" translatable="false">https://github.com/DevEmperor/Dictate</string>
+    <string name="florisboard__repo_url" translatable="false">https://github.com/DovieW/dovies-dictation</string>
     <!-- Marketing website -->
     <string name="florisboard__website_url" translatable="false">https://dictatekeyboard.com</string>
     <!-- Upstream project Dictate is forked from (attribution); stays pointed at the original FlorisBoard repo. -->

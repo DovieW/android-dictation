@@ -345,7 +345,8 @@ object DictateController {
      * (`prefs.dictate.realtimeHidePreview`, #345). The field never sees the words before stop, whatever this says.
      */
     fun overlayPreviewWanted(): Boolean =
-        outputTarget == OutputTarget.OVERLAY && !livePromptArmed && !prefs.dictate.realtimeHidePreview.get()
+        outputTarget == OutputTarget.OVERLAY && !DictateAccessibilityService.shortcutActive &&
+            !livePromptArmed && !prefs.dictate.realtimeHidePreview.get()
 
     private var realtimeSession: RealtimeSession? = null
     private val realtimeFinal = StringBuilder()      // accumulated finalized segments

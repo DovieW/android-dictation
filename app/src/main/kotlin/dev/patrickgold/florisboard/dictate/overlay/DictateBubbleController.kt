@@ -336,6 +336,7 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
                 // The rule itself lives in [BubbleVisibility], where it can be asked without a phone. Note
                 // that a bubble is *removed* rather than faded: alpha or GONE is a request to a compositor
                 // we do not control, and that compositor is exactly the part behaving unexpectedly here.
+                val shortcut = DictateAccessibilityService.shortcutActive
                 val show = BubbleVisibility.shouldShow(
                     enabled = enabled,
                     focused = focused,
@@ -346,6 +347,7 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
                     recognitionActive = recogActive,
                     screenOn = screenOn,
                     allowedInApp = appAllowed,
+                    shortcutActive = shortcut,
                 )
                 // Read before this emission shows or hides the button: a failure ends what pinned it, so
                 // the button may be leaving with this very state (see [reportTerminalState]).
@@ -381,6 +383,9 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
                 }
                 manageUndo(state, show)
                 reportTerminalState(state, wasShown, dictateKeyboardShown)
+                if (shortcut && !BubbleVisibility.pinsBubble(state) && DictateController.canStartRecording()) {
+                    service.endShortcut()
+                }
                 // Auto-dim only while idle and shown; restore (and stop the timer) otherwise.
                 val idleShown = state is DictateController.UiState.Idle && show
                 if (idleShown && !idleShownPrev) scheduleDim()
@@ -1832,6 +1837,29 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
         }
     }
 
+    internal fun onShortcutInvoked() {
+        val state = DictateController.state.value
+        if (DictateAccessibilityService.shortcutActive && state is DictateController.UiState.Recording) {
+            scope.launch {
+                // Let the shortcut activity finish before returning a fast transcript to its editor.
+                delay(200)
+                if (DictateController.state.value is DictateController.UiState.Recording &&
+                    DictateAccessibilityService.shortcutActive
+                ) {
+                    DictateController.onMicClick(context, DictateController.OutputTarget.OVERLAY)
+                }
+            }
+            return
+        }
+        if (!DictateController.canStartRecording() || RecognitionBridge.active.value) return
+        if (!service.startMicForeground(shortcut = true)) {
+            Toast.makeText(context, R.string.dictation_shortcut_mic_unavailable, Toast.LENGTH_LONG).show()
+            return
+        }
+        service.beginShortcut()
+        onTap()
+    }
+
     private fun onTap() {
         if (floatingButtonTapBuzzes(context, prefs)) vibrateTap()
         val current = DictateController.state.value
@@ -1998,7 +2026,9 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
             is DictateController.UiState.Transcribing,
             is DictateController.UiState.Rewording,
             -> Unit // keep the microphone foreground service running
-            else -> service.stopMicForeground()
+            else -> if (!DictateAccessibilityService.shortcutActive || DictateController.canStartRecording()) {
+                service.stopMicForeground()
+            }
         }
     }
 

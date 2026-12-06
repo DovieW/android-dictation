@@ -84,12 +84,14 @@ object BubbleVisibility {
         recognitionActive: Boolean,
         screenOn: Boolean,
         allowedInApp: Boolean,
-    ): Boolean = enabled &&
-        ((focused && (keyboardShown || !keyboardRequired)) || pinsBubble(state)) &&
-        !hiddenByOwnKeyboard &&
-        !recognitionActive &&
-        screenOn &&
-        allowedInApp
+        shortcutActive: Boolean = false,
+    ): Boolean {
+        if (recognitionActive || !screenOn || !allowedInApp) return false
+        val inProgress = pinsBubble(state)
+        if (shortcutActive) return inProgress
+        return enabled && !hiddenByOwnKeyboard &&
+            (inProgress || (focused && (keyboardShown || !keyboardRequired)))
+    }
 
     /**
      * Whether the button has to report a dictation that has just ended in [state], an error or a notice.
