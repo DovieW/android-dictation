@@ -570,6 +570,11 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
             default = false,
         )
 
+        val volumeDownShortcutEnabled = boolean(
+            key = "dictate__volume_down_shortcut_enabled",
+            default = false,
+        )
+
         // Floating dictation button (issue #88): the in-app master toggle. The bubble only shows when
         // this is on AND the DictateAccessibilityService is enabled in the system accessibility settings
         // (the latter is the actual permission; this lets the user hide the bubble without digging into

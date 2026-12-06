@@ -1,18 +1,19 @@
 # Dovie’s Dictation
 
 Dovie’s Dictation is a fork of [Dictate Keyboard](https://github.com/DevEmperor/DictateKeyboard)
-that uses a Samsung RegiStar shortcut to dictate into your current app. It works with your regular
-keyboard. The recording indicator appears during dictation and disappears when the session ends.
+that can dictate into your current app with the keyboard you already use.
 
 1. Open Dovie’s Dictation, grant microphone access, choose a transcription provider or download
    an on-device model, and enable its accessibility service.
-2. In Good Lock → RegiStar, choose a Back-Tap action or Side-Key press and hold action. Set it to
-   **Open app** and select **Dovie’s Dictation**.
-3. Place the cursor where you want the text and trigger the shortcut. Trigger it again or tap the
-   recording indicator to finish. The transcript goes to the field with input focus at delivery time.
-   If no field is focused or the field refuses insertion, paste from the clipboard.
+2. Open **Dictation settings** and enable **Hold Volume Down**. Keep the **Floating button** setting
+   off if you only want the popup during dictation.
+3. With the phone unlocked, hold Volume Down for about half a second and release. Hold and release
+   again, or tap the popup, to finish. The popup goes away when the session ends. The transcript
+   goes to the field with input focus at delivery time, with the clipboard as a fallback.
 
 To change providers or dictation settings, long-press the launcher icon and choose **Dictation settings**.
+
+The launcher also works as an app shortcut for other triggers, including Samsung RegiStar.
 
 To build a test APK, use JDK 17, Android SDK 36, and the NDK and CMake versions in
 `gradle/tools.versions.toml`.

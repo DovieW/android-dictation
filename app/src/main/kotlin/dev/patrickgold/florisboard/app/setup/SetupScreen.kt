@@ -409,7 +409,7 @@ private fun PreferenceUiScope<FlorisPreferenceModel>.steps(
             title = stringRes(R.string.setup__finish_up__title),
             icon = Icons.Default.Celebration,
         ) {
-            StepText(stringResource(R.string.dictation_shortcut_ready_description, stringRes(R.string.floris_app_name)))
+            StepText(stringRes(R.string.dictation_shortcut_ready_description))
             StepText(stringRes(R.string.dictation_shortcut_use_description))
             if (!isProviderConfigured) {
                 Spacer(modifier = Modifier.height(8.dp))

@@ -10,6 +10,8 @@
 
 package dev.patrickgold.florisboard.app.settings.dictate
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -93,6 +95,7 @@ import dev.patrickgold.florisboard.app.Routes
 import dev.patrickgold.florisboard.dictate.DictateLanguages
 import dev.patrickgold.florisboard.dictate.DictateLegacyLayout
 import dev.patrickgold.florisboard.dictate.DictateRecordingAnimation
+import dev.patrickgold.florisboard.dictate.overlay.DictateAccessibilityService
 import dev.patrickgold.florisboard.dictate.audio.AudioSpeedUp
 import dev.patrickgold.florisboard.dictate.audio.DictateAudioSource
 import dev.patrickgold.florisboard.dictate.audio.SmartTurnModel
@@ -251,6 +254,21 @@ fun DictateScreen() = FlorisScreen {
             summary = stringRes(R.string.dictate__output_menu_summary),
             onClick = { navController.navigate(Routes.Settings.DictateOutput) },
         )
+
+        SwitchPreference(
+            prefs.dictate.volumeDownShortcutEnabled,
+            icon = Icons.Default.Mic,
+            title = stringRes(R.string.dictation_shortcut_volume_down_title),
+            summary = stringRes(R.string.dictation_shortcut_volume_down_summary),
+        )
+        val volumeShortcutEnabled by prefs.dictate.volumeDownShortcutEnabled.collectAsState()
+        val accessibilityConnected by DictateAccessibilityService.connected.collectAsState()
+        if (volumeShortcutEnabled && !accessibilityConnected) {
+            Preference(
+                title = stringRes(R.string.dictation_shortcut_accessibility_button),
+                onClick = { importContext.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+            )
+        }
 
         // The floating button keeps its own screen (issue #88).
         Preference(

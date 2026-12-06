@@ -2,10 +2,12 @@
 <resources>
     <string name="dictation_shortcut_accessibility_title">Insert text in your current app</string>
     <string name="dictation_shortcut_accessibility_description">Enable %1$s under Accessibility → Installed apps. It uses the focused field to insert your transcript at the cursor. When the field is unavailable, the transcript goes to the clipboard.</string>
-    <string name="dictation_shortcut_ready_description">In Good Lock → RegiStar, set Side-key press and hold or Back-Tap action to Open app and choose %1$s.</string>
+    <string name="dictation_shortcut_ready_description">In Dictation settings, turn on Hold Volume Down to start and finish dictation from the button.</string>
     <string name="dictation_shortcut_use_description">Trigger the shortcut once to start. Trigger it again or tap the recording indicator to stop and insert your text.</string>
     <string name="dictation_shortcut_settings">Dictation settings</string>
     <string name="dictation_shortcut_accessibility_button">Open Accessibility settings</string>
     <string name="dictation_shortcut_mic_unavailable">Couldn\'t start the microphone. Check microphone access in Settings.</string>
     <string name="dictation_shortcut_notification">Recording · use the shortcut again to finish</string>
+    <string name="dictation_shortcut_volume_down_title">Hold Volume Down</string>
+    <string name="dictation_shortcut_volume_down_summary">Hold and release to start dictation. Hold and release again to finish. A tap lowers the volume.</string>
 </resources>

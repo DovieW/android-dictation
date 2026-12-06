@@ -11,6 +11,8 @@
 package dev.patrickgold.florisboard.dictate.overlay
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -23,6 +25,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
@@ -32,6 +35,7 @@ import android.os.PersistableBundle
 import android.provider.Settings
 import android.os.Bundle
 import android.util.Log
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -42,9 +46,13 @@ import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import dev.patrickgold.florisboard.dictate.DictateController
 import dev.patrickgold.florisboard.ime.editor.InputAttributes
 import dev.patrickgold.florisboard.lib.devtools.flogDebug
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.florisboard.lib.android.systemService
 
 /**
@@ -56,9 +64,9 @@ import org.florisboard.lib.android.systemService
  *  2. **Inject** the transcribed text into that focused field ([injectText]) — the equivalent of the
  *     IME's `commitText`, but driven from the overlay where no InputConnection exists.
  *
- * The service is entirely opt-in: it does nothing until the user enables both the floating-button
- * feature and this service in the system accessibility settings. It only ever reads the *focused*
- * field (to know it is editable and to place text at the cursor); it does not collect screen content.
+ * The user enables this service in the system accessibility settings. The floating button and
+ * Volume Down shortcut are independent opt-ins. Dictation reads the focused field to place text
+ * at the cursor.
  *
  * It also owns the floating bubble ([DictateBubbleController]) and promotes itself to a microphone
  * foreground service while a bubble-driven dictation records, so background mic capture is allowed.
@@ -70,6 +78,8 @@ class DictateAccessibilityService : AccessibilityService() {
     private var bubble: DictateBubbleController? = null
     private var isForeground = false
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val volumeDownGesture = VolumeDownGesture()
+    private var volumeShortcutObserver: Job? = null
 
     private data class ShortcutTarget(
         val packageName: String,
@@ -189,7 +199,67 @@ class DictateAccessibilityService : AccessibilityService() {
         refreshScreenState()
         bubble = DictateBubbleController(this).also { it.start() }
         updateEditableFocus()
+        volumeShortcutObserver?.cancel()
+        volumeShortcutObserver = CoroutineScope(Dispatchers.Main.immediate).launch {
+            prefs.dictate.volumeDownShortcutEnabled.asFlow().collect { enabled ->
+                val info = serviceInfo ?: return@collect
+                val flag = AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+                val flags = if (enabled) info.flags or flag else info.flags and flag.inv()
+                if (!enabled) volumeDownGesture.clear()
+                if (flags != info.flags) {
+                    info.flags = flags
+                    serviceInfo = info
+                }
+            }
+        }
         _connected.value = true
+    }
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_POWER, KeyEvent.KEYCODE_VOLUME_UP -> {
+                volumeDownGesture.chordKey(event.deviceId, event.keyCode, event.action == KeyEvent.ACTION_DOWN)
+                return false
+            }
+            KeyEvent.KEYCODE_VOLUME_DOWN -> Unit
+            else -> return false
+        }
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            return volumeDownGesture.keyDown(
+                event.deviceId, event.downTime, SystemClock.uptimeMillis(), event.repeatCount > 0,
+                canUseVolumeShortcut(),
+            )
+        }
+        if (event.action != KeyEvent.ACTION_UP) return false
+        val release = volumeDownGesture.keyUp(
+            event.deviceId, event.downTime, SystemClock.uptimeMillis(), event.isCanceled,
+        ) ?: return false
+        if (release != VolumeDownGesture.Release.CANCELLED) {
+            mainHandler.post {
+                if (canUseVolumeShortcut()) handleVolumeDownRelease(release)
+            }
+        }
+        return true
+    }
+
+    private fun canUseVolumeShortcut(): Boolean =
+        prefs.dictate.volumeDownShortcutEnabled.get() &&
+            getSystemService(PowerManager::class.java).isInteractive &&
+            !getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
+    private fun handleVolumeDownRelease(release: VolumeDownGesture.Release) {
+        if (release == VolumeDownGesture.Release.TAP && Build.VERSION.SDK_INT < ANDROID_17_API) {
+            lowerVolume(getSystemService(AudioManager::class.java))
+            return
+        }
+        val activity = when (release) {
+            VolumeDownGesture.Release.HOLD -> DictationShortcutActivity::class.java
+            VolumeDownGesture.Release.TAP -> VolumeDownTapActivity::class.java
+            VolumeDownGesture.Release.CANCELLED -> return
+        }
+        runCatching {
+            startActivity(Intent(this, activity).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+        }.onFailure { Log.w(LOG_TAG, "Could not open the Volume Down shortcut", it) }
     }
 
     /**
@@ -381,6 +451,7 @@ class DictateAccessibilityService : AccessibilityService() {
     private fun refreshScreenState() {
         val on = runCatching { systemService(PowerManager::class).isInteractive }.getOrDefault(true)
         if (_screenOn.value != on) {
+            if (!on) volumeDownGesture.clear()
             _screenOn.value = on
             flogDebug { "screen interactive = $on" }
         }
@@ -1333,6 +1404,9 @@ class DictateAccessibilityService : AccessibilityService() {
         if (instance === this) {
             instance = null
             _connected.value = false
+            volumeShortcutObserver?.cancel()
+            volumeShortcutObserver = null
+            volumeDownGesture.clear()
             endShortcut()
             // A bubble dictation belongs to this service, and nothing else ends it now that the keyboard
             // window closing no longer does (#293). Before the bubble and the microphone foreground go,
@@ -1360,7 +1434,7 @@ class DictateAccessibilityService : AccessibilityService() {
     fun startMicForeground(shortcut: Boolean = false): Boolean {
         if (isForeground) return true
         val label = if (shortcut) R.string.dictation_shortcut_notification else R.string.dictate__overlay_notification_recording
-        val notification = buildNotification(getString(label))
+        val notification = buildNotification(getString(label), shortcut)
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
@@ -1379,12 +1453,17 @@ class DictateAccessibilityService : AccessibilityService() {
         isForeground = false
     }
 
-    private fun buildNotification(text: String): Notification {
+    private fun buildNotification(text: String, shortcut: Boolean): Notification {
         return Notification.Builder(this, NOTIF_CHANNEL)
             .setSmallIcon(R.drawable.ic_dictate_overlay_mic)
             .setContentTitle(getString(R.string.floris_app_name))
             .setContentText(text)
             .setOngoing(true)
+            .apply {
+                if (shortcut && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_DEFERRED)
+                }
+            }
             .build()
     }
 
@@ -1400,6 +1479,7 @@ class DictateAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private const val ANDROID_17_API = 37
         private const val NOTIF_ID = 0xD1C7
         private const val NOTIF_CHANNEL = "dictate_overlay_recording"
         private const val CLIPBOARD_CLEAR_DELAY_MS = 400L
