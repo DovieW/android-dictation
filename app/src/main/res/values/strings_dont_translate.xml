@@ -8,7 +8,7 @@
         user guide on the GitHub wiki; a renamed wiki page breaks them, so rename with care.
     -->
     <string name="dictate__wiki_url" translatable="false">https://github.com/DevEmperor/DictateKeyboard/wiki</string>
-    <string name="florisboard__repo_url" translatable="false">https://github.com/DovieW/dovies-dictation</string>
+    <string name="florisboard__repo_url" translatable="false">https://github.com/DovieW/android-dictation</string>
     <!-- Marketing website -->
     <string name="florisboard__website_url" translatable="false">https://dictatekeyboard.com</string>
     <!-- Upstream project Dictate is forked from (attribution); stays pointed at the original FlorisBoard repo. -->
