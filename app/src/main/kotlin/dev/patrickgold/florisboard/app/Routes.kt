@@ -105,6 +105,8 @@ import dev.patrickgold.florisboard.app.settings.theme.ThemeManagerScreenAction
 import dev.patrickgold.florisboard.app.settings.theme.ThemeScreen
 import dev.patrickgold.florisboard.app.settings.typing.TypingScreen
 import dev.patrickgold.florisboard.app.setup.SetupScreen
+import dev.patrickgold.florisboard.mods.brightness.AdaptiveBrightnessScreen
+import dev.patrickgold.florisboard.mods.rotation.AppRotationScreen
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.reflect.KClass
@@ -136,6 +138,14 @@ object Routes {
         @Serializable
         @Deeplink("settings/mods")
         object ModsHome
+
+        @Serializable
+        @Deeplink("settings/mods/rotation")
+        object AppRotation
+
+        @Serializable
+        @Deeplink("settings/mods/brightness")
+        object AdaptiveBrightness
 
         @Serializable
         @Deeplink("settings/home")
@@ -423,6 +433,8 @@ object Routes {
             composable<Setup.Screen> { SetupScreen() }
 
             composableWithDeepLink(Settings.ModsHome::class) { ModsHomeScreen() }
+            composableWithDeepLink(Settings.AppRotation::class) { AppRotationScreen() }
+            composableWithDeepLink(Settings.AdaptiveBrightness::class) { AdaptiveBrightnessScreen() }
             composableWithDeepLink(Settings.Home::class) { HomeScreen() }
             composableWithDeepLink(Settings.Search::class) { SettingsSearchScreen() }
 

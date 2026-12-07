@@ -421,6 +421,7 @@ private fun PreferenceUiScope<FlorisPreferenceModel>.steps(
             StepButton(label = stringRes(R.string.setup__finish_up__finish_btn)) {
                 scope.launch { this@steps.prefs.internal.isImeSetUp.set(true) }
                 navController.navigate(Routes.Settings.ModsHome) {
+                    launchSingleTop = true
                     popUpTo(Routes.Setup.Screen) {
                         inclusive = true
                     }

@@ -295,6 +295,13 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
         )
     }
 
+    val mods = Mods()
+    inner class Mods {
+        val appRotationEnabled = boolean(key = "mods__app_rotation_enabled", default = false)
+        val rotationAppPackages = string(key = "mods__rotation_app_packages", default = "")
+        val dictationFromLauncher = boolean(key = "mods__dictation_from_launcher", default = false)
+    }
+
     val dictate = Dictate()
     inner class Dictate {
         // --- Provider keyring (multi-provider, roadmap section 4.x) ------------------------------

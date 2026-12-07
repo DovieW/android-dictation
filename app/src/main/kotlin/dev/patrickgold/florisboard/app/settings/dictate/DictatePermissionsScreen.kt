@@ -42,6 +42,7 @@ import dev.patrickgold.florisboard.R
 import dev.patrickgold.florisboard.app.settings.search.settingsSearchAnchor
 import dev.patrickgold.florisboard.dictate.overlay.ForegroundMediaAccess
 import dev.patrickgold.florisboard.lib.compose.FlorisScreen
+import dev.patrickgold.florisboard.mods.system.SystemSettingsPermission
 import dev.patrickgold.jetpref.datastore.ui.Preference
 
 @Composable
@@ -137,6 +138,7 @@ fun DictatePermissionsScreen() = FlorisScreen {
                 }
             },
         )
+        SystemSettingsPermission()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ScreenshotFolderPreference()
         }

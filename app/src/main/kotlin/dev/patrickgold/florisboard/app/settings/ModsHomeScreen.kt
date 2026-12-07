@@ -2,19 +2,24 @@ package dev.patrickgold.florisboard.app.settings
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.res.stringResource
 import dev.patrickgold.florisboard.R
+import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import dev.patrickgold.florisboard.app.LocalNavController
 import dev.patrickgold.florisboard.app.Routes
 import dev.patrickgold.florisboard.lib.compose.FlorisScreen
+import dev.patrickgold.jetpref.datastore.model.collectAsState
 import dev.patrickgold.jetpref.datastore.ui.Preference
 import dev.patrickgold.jetpref.datastore.ui.PreferenceGroup
 
@@ -23,6 +28,7 @@ fun ModsHomeScreen() = FlorisScreen {
     title = stringResource(R.string.floris_app_name)
     navigationIconVisible = false
     val navController = LocalNavController.current
+    val prefs by FlorisPreferenceStore
 
     actions {
         IconButton(onClick = { navController.navigate(Routes.Settings.Search) }) {
@@ -32,12 +38,30 @@ fun ModsHomeScreen() = FlorisScreen {
 
     content {
         SettingsRecoveryNotice()
+        val dictationReady by prefs.internal.isImeSetUp.collectAsState()
 
         Preference(
             icon = Icons.Default.Mic,
             title = stringResource(R.string.mods__dictation),
-            summary = stringResource(R.string.mods__dictation_summary),
-            onClick = { navController.navigate(Routes.Settings.Dictate) },
+            summary = stringResource(
+                if (dictationReady) R.string.mods__dictation_summary else R.string.mods__dictation_setup,
+            ),
+            onClick = {
+                if (dictationReady) navController.navigate(Routes.Settings.Dictate)
+                else navController.navigate(Routes.Setup.Screen)
+            },
+        )
+        Preference(
+            icon = Icons.Default.ScreenRotation,
+            title = stringResource(R.string.mods__rotation),
+            summary = stringResource(R.string.mods__rotation_summary),
+            onClick = { navController.navigate(Routes.Settings.AppRotation) },
+        )
+        Preference(
+            icon = Icons.Default.BrightnessAuto,
+            title = stringResource(R.string.mods__brightness),
+            summary = stringResource(R.string.mods__brightness_summary),
+            onClick = { navController.navigate(Routes.Settings.AdaptiveBrightness) },
         )
         Preference(
             icon = Icons.Default.Security,

@@ -5,6 +5,7 @@
     <!-- Permission needed to vibrate if the user has key press vibration enabled -->
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.WRITE_SETTINGS"/>
     <!-- Buying credit packs for Dictate Cloud. The billing library declares this itself, but
          stating it here keeps it visible: without it in the uploaded build, the Play Console
          will not let in-app products be created at all. -->
@@ -120,6 +121,18 @@
             <meta-data
                 android:name="android.service.notification.disabled_filter_types"
                 android:value="ongoing|conversations|alerting|silent"/>
+        </service>
+
+        <service
+            android:name="dev.patrickgold.florisboard.mods.brightness.AdaptiveBrightnessTile"
+            android:exported="true"
+            android:icon="@drawable/ic_mod_adaptive_brightness"
+            android:label="@string/mods__brightness"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true"/>
         </service>
 
         <!-- Spellchecker service -->

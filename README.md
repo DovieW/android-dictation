@@ -4,23 +4,23 @@ Dovie’s Android Mods starts with Dovie’s Dictation, a fork of
 [Dictate Keyboard](https://github.com/DevEmperor/DictateKeyboard) that can dictate into your current
 app with the keyboard you already use.
 
-Open the recording overlay’s gear to reach the Android Mods home. It links to dictation settings,
-permissions, and the existing file-based backup and restore tools. The launcher stays available as
-a dictation trigger for shortcuts such as Samsung RegiStar.
+Open the app or tap the recording overlay’s gear to reach the Android Mods home. It links to the
+mods, permissions, and file-based backup and restore.
 
-1. Open Dovie’s Dictation, grant microphone access, choose a transcription provider or download
-   an on-device model, and enable its accessibility service.
-2. Open **Dictation settings** and enable **Hold Volume Down**. Keep the **Floating button** setting
+## Mods
+
+- **Dictation** can use the keyboard you already have. Open **Dictation** to set up a provider or
+  on-device model, grant microphone access, and enable the accessibility service. Enable the volume
+  shortcut to start and stop dictation with Volume Down. Keep the **Floating button** setting
    off if you only want the popup during dictation.
-3. With the phone unlocked, hold Volume Down for about half a second to start recording while the
-   button is still down. Hold it again, or tap the popup, to finish. The popup goes away when the
-   session ends. The transcript goes to the field with input focus at delivery time. If there is one
-   visible text field, Dovie’s Dictation can focus it when the app requires focus to insert text.
-   If the destination is unclear or the app rejects the write, paste from the clipboard.
+- **App rotation** turns on auto-rotate while a selected app is on screen and restores rotation lock
+  when you leave. Choose apps and enable the mod, then grant **Modify system settings** and
+  **Accessibility**. Android still honors an app’s orientation policy.
+- **Adaptive brightness** adds a tile that switches between adaptive and manual mode. Grant
+  **Modify system settings** and use **Add Quick Settings tile**, or add it in the system tile editor.
 
-To change providers or dictation settings, long-press the launcher icon and choose **Dictation settings**.
-
-The launcher also works as an app shortcut for other triggers, including Samsung RegiStar.
+For a launcher-based trigger such as Samsung RegiStar, enable **Start dictation from the app icon**
+in Dictation settings. You can also reach those settings by long-pressing the app icon.
 
 To build a test APK, use JDK 17, Android SDK 36, and the NDK and CMake versions in
 `gradle/tools.versions.toml`.
@@ -30,6 +30,9 @@ tools/fetch-sherpa-onnx.sh
 tools/bergamot/build-android.sh
 ./gradlew :app:assembleDebug
 ```
+
+Use `-PdictationAbi=arm64-v8a` for a Galaxy test APK. The [project skill](.agents/skills/android-mods-development/SKILL.md)
+describes the verification workflow.
 
 The original project documentation follows.
 

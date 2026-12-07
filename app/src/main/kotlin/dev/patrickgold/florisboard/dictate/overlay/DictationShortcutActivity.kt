@@ -47,8 +47,10 @@ class DictationShortcutActivity : ComponentActivity() {
             return
         }
         registerSettingsShortcut()
+        val launcher = intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
+        val hardware = intent.getBooleanExtra(EXTRA_HARDWARE_SHORTCUT, false)
         when {
-            !intent.getBooleanExtra(EXTRA_HARDWARE_SHORTCUT, false) && !prefs.internal.isImeSetUp.get() -> {
+            !hardware && (!prefs.internal.isImeSetUp.get() || (launcher && !prefs.mods.dictationFromLauncher.get())) -> {
                 startActivity(
                     Intent(this, FlorisAppActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),

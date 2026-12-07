@@ -12,8 +12,8 @@
     <string name="dictate__permissions_notifications">App notifications</string>
     <string name="dictate__permissions_notifications_description">Show progress for recording and model downloads.</string>
     <string name="dictate__permissions_accessibility">Accessibility</string>
-    <string name="dictate__permissions_accessibility_description">Use the Volume Down shortcut and insert text in other apps.</string>
-    <string name="dictate__permissions_accessibility_disclosure">The accessibility service detects the app and text field on screen, handles the volume shortcut, and inserts your dictation into the current app. Turn on %1$s under Installed apps.</string>
+    <string name="dictate__permissions_accessibility_description">Use dictation shortcuts, insert text, and detect the current app for rotation.</string>
+    <string name="dictate__permissions_accessibility_disclosure">The accessibility service detects the app on screen for app rotation, handles the volume shortcut, and inserts your dictation into the current text field. Turn on %1$s under Installed apps.</string>
     <string name="dictate__permissions_media_title">Notification access for media</string>
     <string name="dictate__permissions_media_service">Android Mods media detection</string>
     <string name="dictate__permissions_media_description">Check whether the app on screen is playing media. Dictation uses playback state and leaves notification contents unread.</string>

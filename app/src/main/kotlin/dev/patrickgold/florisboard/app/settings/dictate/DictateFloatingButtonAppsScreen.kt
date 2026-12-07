@@ -10,9 +10,6 @@
 
 package dev.patrickgold.florisboard.app.settings.dictate
 
-import android.content.Context
-import android.content.Intent
-import android.graphics.drawable.Drawable
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -54,6 +51,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dev.patrickgold.florisboard.R
 import dev.patrickgold.florisboard.app.FlorisPreferenceStore
+import dev.patrickgold.florisboard.app.settings.InstalledApp
+import dev.patrickgold.florisboard.app.settings.loadInstalledApps
 import dev.patrickgold.florisboard.dictate.DictateFloatingButtonAppScope
 import dev.patrickgold.florisboard.dictate.DictationAppRules
 import dev.patrickgold.florisboard.dictate.VolumeDownAction
@@ -372,55 +371,3 @@ private fun <T : Any, Rule : Any> DictateAppRulesScreen(
         }
     }
 }
-
-/** One row of the picker. [icon] is null when the system will not hand one over. */
-private data class InstalledApp(
-    val pkg: String,
-    val label: String,
-    val icon: Drawable?,
-)
-
-/**
- * Everything the user can pick between: apps with a launcher (or home) entry, plus [extraPackages] —
- * packages we already know the button has been used in, which may not be launchable at all.
- *
- * Both reads go through the `<queries>` filter in the manifest, so this is not "every installed app" and
- * is not meant to be: `QUERY_ALL_PACKAGES` is a restricted permission with its own Play declaration, and
- * a keyboard asking to enumerate the phone is exactly the thing this feature exists to avoid. A package
- * we are not allowed to resolve still gets a row, labelled by its package name.
- */
-private fun loadInstalledApps(context: Context, extraPackages: Set<String>): List<InstalledApp> {
-    val pm = context.packageManager
-    val found = LinkedHashMap<String, InstalledApp>()
-    val intents = listOf(
-        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
-        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
-    )
-    for (intent in intents) {
-        val resolved = runCatching { pm.queryIntentActivities(intent, 0) }.getOrDefault(emptyList())
-        for (info in resolved) {
-            val pkg = info.activityInfo?.packageName ?: continue
-            if (found.containsKey(pkg)) continue
-            found[pkg] = InstalledApp(
-                pkg = pkg,
-                label = runCatching { info.loadLabel(pm).toString() }.getOrNull()?.takeIf { it.isNotBlank() } ?: pkg,
-                icon = runCatching { info.loadIcon(pm) }.getOrNull()?.takeIf { it.hasSize() },
-            )
-        }
-    }
-    for (pkg in extraPackages) {
-        if (found.containsKey(pkg)) continue
-        val appInfo = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
-        found[pkg] = InstalledApp(
-            pkg = pkg,
-            label = appInfo
-                ?.let { runCatching { pm.getApplicationLabel(it).toString() }.getOrNull() }
-                ?.takeIf { it.isNotBlank() } ?: pkg,
-            icon = appInfo?.let { runCatching { pm.getApplicationIcon(it) }.getOrNull() }?.takeIf { it.hasSize() },
-        )
-    }
-    return found.values.toList()
-}
-
-/** FlorisCanvasIcon rasterizes into a bitmap of the drawable's intrinsic size, which must not be zero. */
-private fun Drawable.hasSize(): Boolean = intrinsicWidth > 0 && intrinsicHeight > 0

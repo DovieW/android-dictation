@@ -273,6 +273,12 @@ fun DictateScreen() = FlorisScreen {
         )
 
         SwitchPreference(
+            prefs.mods.dictationFromLauncher,
+            icon = Icons.Default.Mic,
+            title = stringRes(R.string.mods__dictation_from_launcher),
+            summary = stringRes(R.string.mods__dictation_from_launcher_summary),
+        )
+        SwitchPreference(
             prefs.dictate.volumeDownShortcutEnabled,
             icon = Icons.Default.Mic,
             title = stringRes(R.string.dictation_shortcut_volume_down_title),

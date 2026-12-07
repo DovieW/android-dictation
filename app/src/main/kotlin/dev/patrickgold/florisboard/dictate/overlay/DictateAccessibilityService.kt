@@ -44,6 +44,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.EditorInfo
 import dev.patrickgold.florisboard.BuildConfig
+import dev.patrickgold.florisboard.FlorisApplication
 import dev.patrickgold.florisboard.R
 import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import dev.patrickgold.florisboard.dictate.DictateController
@@ -51,6 +52,7 @@ import dev.patrickgold.florisboard.dictate.DictationAppRules
 import dev.patrickgold.florisboard.dictate.VolumeDownAction
 import dev.patrickgold.florisboard.ime.editor.InputAttributes
 import dev.patrickgold.florisboard.lib.devtools.flogDebug
+import dev.patrickgold.florisboard.mods.rotation.rotationPackageSet
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -94,6 +96,10 @@ class DictateAccessibilityService : AccessibilityService() {
     private val cancelledVolumeUpPresses = mutableMapOf<Int, Long>()
     private var volumePanelOpeningUntil = 0L
     private var volumeShortcutObserver: Job? = null
+    private val appRotation by lazy { (application as FlorisApplication).appRotation }
+    private var rotationObserver: Job? = null
+    private var rotationPackages = emptySet<String>()
+    private var lastRotationPackage: String? = null
     private var keyboardShowModeBeforeDictation: Int? = null
     private val retryKeyboardMinimization = Runnable { minimizeKeyboardIfShown() }
 
@@ -405,6 +411,20 @@ class DictateAccessibilityService : AccessibilityService() {
             }.collect { enabled ->
                 if (!enabled) volumeDownGesture.clear()
                 updateVolumeKeyFilter()
+            }
+        }
+        rotationObserver?.cancel()
+        rotationObserver = CoroutineScope(Dispatchers.Main.immediate).launch {
+            combine(prefs.mods.appRotationEnabled.asFlow(), prefs.mods.rotationAppPackages.asFlow()) { enabled, apps ->
+                if (enabled) apps.rotationPackageSet() else emptySet()
+            }.collect { packages ->
+                rotationPackages = packages
+                if (packages.isEmpty()) {
+                    lastRotationPackage = null
+                    appRotation.selectApp(false)
+                } else {
+                    updateAppRotation(currentAppPackage(), force = true)
+                }
             }
         }
         _connected.value = true
@@ -740,19 +760,24 @@ class DictateAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Starts listening for the display turning off and on. Both actions are sent to runtime-registered
-     * receivers only — a manifest entry would never fire — and they are protected system broadcasts, so the
-     * receiver is registered as not exported. Registered for as long as the service lives, unlike the
+     * Listens for display state and unlock changes. These protected system broadcasts use a
+     * non-exported runtime receiver. Registered for as long as the service lives, unlike the
      * screen-off listener in `DictateController` (#147), which only runs during a recording.
      */
     private fun registerScreenReceiver() {
         if (screenReceiver != null) return
         val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) = refreshScreenState()
+            override fun onReceive(context: Context, intent: Intent) {
+                refreshScreenState()
+                if (intent.action == Intent.ACTION_USER_PRESENT && rotationPackages.isNotEmpty()) {
+                    updateAppRotation(currentAppPackage(), force = true)
+                }
+            }
         }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
         }
         val registered = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -789,6 +814,10 @@ class DictateAccessibilityService : AccessibilityService() {
         val on = runCatching { systemService(PowerManager::class).isInteractive }.getOrDefault(true)
         if (_screenOn.value != on) {
             if (!on) {
+                if (rotationPackages.isNotEmpty()) {
+                    lastRotationPackage = null
+                    appRotation.selectApp(false)
+                }
                 volumeDownGesture.clear()
                 cancelledVolumeUpPresses.clear()
                 volumePanelOpeningUntil = 0L
@@ -810,6 +839,7 @@ class DictateAccessibilityService : AccessibilityService() {
         // what keeps us out of the node tree. Neither replaces the other; a preference read is a map
         // lookup, a focused-node fetch is IPC.
         val pkg = currentAppPackage()
+        updateAppRotation(pkg)
         if (!pkg.isNullOrEmpty() && pkg != packageName && _foregroundPackage.value != pkg) {
             _foregroundPackage.value = pkg
             flogDebug { "foreground app = $pkg" }
@@ -866,6 +896,13 @@ class DictateAccessibilityService : AccessibilityService() {
         .sortedByDescending { it.isFocused }
         .firstOrNull()
         ?.root
+
+    private fun updateAppRotation(pkg: String?, force: Boolean = false) {
+        if (rotationPackages.isEmpty() || (!force && pkg == lastRotationPackage)) return
+        val selected = pkg != null && pkg in rotationPackages && canUseVolumeKeys()
+        lastRotationPackage = if (_screenOn.value) pkg else null
+        appRotation.selectApp(selected)
+    }
 
     /** Whether the Dictate keyboard itself is the currently selected input method (handles .debug). */
     private fun isDictateKeyboardActive(): Boolean {
@@ -1928,11 +1965,16 @@ class DictateAccessibilityService : AccessibilityService() {
         if (this in 0..text.length) this else text.length
 
     private fun clearInstance() {
+        rotationObserver?.cancel()
+        rotationObserver = null
+        rotationPackages = emptySet()
+        lastRotationPackage = null
         if (instance === this) {
             instance = null
             _connected.value = false
             volumeShortcutObserver?.cancel()
             volumeShortcutObserver = null
+            appRotation.selectApp(false)
             volumeDownGesture.clear()
             cancelledVolumeUpPresses.clear()
             volumePanelOpeningUntil = 0L

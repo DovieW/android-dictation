@@ -136,6 +136,11 @@ class FlorisAppActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        appContext.appRotation.recheck()
+    }
+
     override fun onPause() {
         super.onPause()
 
@@ -176,13 +181,6 @@ class FlorisAppActivity : ComponentActivity() {
 
         val isImeSetUp by prefs.internal.isImeSetUp.collectAsState()
 
-        // The NavHost start destination is captured once: recomputing it when isImeSetUp later flips
-        // would rebuild the graph and reset the back stack (which is why finishing setup used to drop
-        // any onward navigation). Completing setup navigates explicitly instead.
-        val startDestination = remember {
-            if (isImeSetUp) Routes.Settings.ModsHome::class else Routes.Setup.Screen::class
-        }
-
         CompositionLocalProvider(
             LocalNavController provides navController,
             LocalPreviewFieldController provides previewFieldController,
@@ -204,7 +202,7 @@ class FlorisAppActivity : ComponentActivity() {
                     Routes.AppNavHost(
                         modifier = Modifier.weight(1.0f),
                         navController = navController,
-                        startDestination = startDestination,
+                        startDestination = Routes.Settings.ModsHome::class,
                     )
                     PreviewKeyboardField(previewFieldController)
                 }
