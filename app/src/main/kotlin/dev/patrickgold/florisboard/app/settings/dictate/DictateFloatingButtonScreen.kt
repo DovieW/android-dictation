@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.ColorLens
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.PinDrop
 import androidx.compose.material.icons.filled.Mic
@@ -331,15 +330,6 @@ fun DictateFloatingButtonScreen() = FlorisScreen {
                     sideButtons.map { stringRes(it.labelRes) }.joinToString()
                 },
                 onClick = { showSideButtonsDialog = true },
-            )
-
-            SwitchPreference(
-                prefs.dictate.floatingButtonCopyToClipboard,
-                icon = Icons.Default.ContentCopy,
-                modifier = Modifier.settingsSearchAnchor("dictate__floating_button_copy_to_clipboard_title"),
-                title = stringRes(R.string.dictate__floating_button_copy_to_clipboard_title),
-                summaryOn = stringRes(R.string.dictate__floating_button_copy_to_clipboard_summary_on),
-                summaryOff = stringRes(R.string.dictate__floating_button_copy_to_clipboard_summary_off),
             )
 
             // What holding the button offers besides the prompts (issue #408). The hold is the only free

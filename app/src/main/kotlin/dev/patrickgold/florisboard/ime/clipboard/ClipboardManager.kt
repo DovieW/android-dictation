@@ -22,6 +22,7 @@ import android.content.Context
 import android.net.Uri
 import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import dev.patrickgold.florisboard.appContext
+import dev.patrickgold.florisboard.dictate.overlay.OverlayClipboardImages
 import dev.patrickgold.florisboard.editorInstance
 import dev.patrickgold.florisboard.ime.clipboard.provider.ClipboardHistoryDao
 import dev.patrickgold.florisboard.ime.clipboard.provider.ClipboardHistoryDatabase
@@ -36,6 +37,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -138,6 +140,7 @@ class ClipboardManager(
     private val appContext by context.appContext()
     private val editorInstance by context.editorInstance()
     private val systemClipboardManager = context.systemService(AndroidClipboardManager::class)
+    internal val overlayImages by lazy { OverlayClipboardImages(appContext) }
 
     private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val cleanUpJob: Job
@@ -162,6 +165,15 @@ class ClipboardManager(
     init {
         systemClipboardManager.addPrimaryClipChangedListener(this)
         seedPrimaryClipFromSystem()
+        ioScope.launch {
+            appContext.preferenceStoreLoaded.first { it }
+            combine(
+                prefs.dictate.overlayClipboardImageLimit.asFlow(),
+                prefs.dictate.overlayScreenshotFolder.asFlow(),
+            ) { limit, folder -> limit to folder }.collect {
+                overlayImages.refreshStoredCount()
+            }
+        }
         cleanUpJob = ioScope.launch {
             while (isActive) {
                 delay(INTERVAL)
@@ -216,6 +228,7 @@ class ClipboardManager(
         if (!prefs.clipboard.useInternalClipboard.get() || syncBehavior != ClipboardSyncBehavior.NO_EVENTS) {
             val systemPrimaryClip = systemClipboardManager.primaryClip
             ioScope.launch {
+                if (systemPrimaryClip != null) overlayImages.remember(systemPrimaryClip)
                 val event: SystemClipEvent
                 primaryClipLastFromCallbackGuard.withLock {
                     event = classifySystemClipEvent(
@@ -262,6 +275,9 @@ class ClipboardManager(
                     insertOrMoveBeginning(item)
                 }
             }
+        } else if (tryOrNull { systemClipboardManager.primaryClipDescription?.hasMimeType("image/*") } == true) {
+            val image = tryOrNull { systemClipboardManager.primaryClip } ?: return
+            ioScope.launch { overlayImages.remember(image) }
         }
     }
 

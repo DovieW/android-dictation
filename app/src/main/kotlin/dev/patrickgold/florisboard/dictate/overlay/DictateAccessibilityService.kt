@@ -19,12 +19,15 @@ import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipDescription
+import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Rect
 import android.media.AudioManager
 import android.os.Build
 import android.os.PowerManager
@@ -44,15 +47,21 @@ import dev.patrickgold.florisboard.BuildConfig
 import dev.patrickgold.florisboard.R
 import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import dev.patrickgold.florisboard.dictate.DictateController
+import dev.patrickgold.florisboard.dictate.DictationAppRules
+import dev.patrickgold.florisboard.dictate.VolumeDownAction
 import dev.patrickgold.florisboard.ime.editor.InputAttributes
 import dev.patrickgold.florisboard.lib.devtools.flogDebug
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.florisboard.lib.android.systemService
 
 /**
@@ -73,13 +82,20 @@ import org.florisboard.lib.android.systemService
  */
 class DictateAccessibilityService : AccessibilityService() {
 
+    data class AutoEnterResult(val packageName: String?, val message: Int)
+
     private val prefs by FlorisPreferenceStore
 
     private var bubble: DictateBubbleController? = null
     private var isForeground = false
+    private var recordingNotification: Notification? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val volumeDownGesture = VolumeDownGesture()
+    private val cancelledVolumeUpPresses = mutableMapOf<Int, Long>()
+    private var volumePanelOpeningUntil = 0L
     private var volumeShortcutObserver: Job? = null
+    private var keyboardShowModeBeforeDictation: Int? = null
+    private val retryKeyboardMinimization = Runnable { minimizeKeyboardIfShown() }
 
     private data class ShortcutTarget(
         val packageName: String,
@@ -90,15 +106,16 @@ class DictateAccessibilityService : AccessibilityService() {
     @Volatile
     private var shortcutInProgress = false
     @Volatile
-    private var shortcutUsedUnfocusedField = false
+    private var shortcutUnfocusedField: AccessibilityNodeInfo? = null
 
     internal fun beginShortcut() {
-        shortcutUsedUnfocusedField = false
+        shortcutUnfocusedField = null
         shortcutInProgress = true
     }
 
     internal fun endShortcut() {
         shortcutInProgress = false
+        shortcutUnfocusedField = null
     }
 
     private fun shortcutTarget(): ShortcutTarget? {
@@ -138,22 +155,78 @@ class DictateAccessibilityService : AccessibilityService() {
         it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
     }
 
+    // The app can remain active while Android gives window focus to the keyboard or an overlay.
+    private fun autoEnterAppWindow(): AccessibilityWindowInfo? =
+        focusedAppWindow() ?: windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
+
     private fun commitToOnlyVisibleField(text: String): Boolean {
         if (hasActiveEditor()) return false
         val root = focusedAppWindow()?.root ?: return false
-        val pkg = root.packageName?.toString() ?: return false
-        if (!allowsShortcutIn(pkg)) return false
+        val target = onlyVisibleDictationField(root) ?: return false
+        val landed = writeToUnfocusedNode(target, text) ?: focusAndWriteToEditor(target, text)
+        if (landed) shortcutUnfocusedField = target
+        return landed
+    }
+
+    private fun onlyVisibleDictationField(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val pkg = root.packageName?.toString() ?: return null
+        if (!allowsShortcutIn(pkg)) return null
         val target = singleEditableInWindow(
             root,
             editable = { it.isVisibleToUser && it.isEnabled && it.isLikelyEditable() && !it.isNavigationField() },
             children = { node ->
                 (0 until node.childCount).mapNotNull { node.getChild(it)?.takeIf { child -> child.isVisibleToUser } }
             },
-        ) ?: return false
-        if (target.packageName?.toString() != pkg || !target.isUnfocusedDictationField()) return false
-        val landed = writeToUnfocusedNode(target, text) ?: focusAndWriteToEditor(target, text)
-        if (landed) shortcutUsedUnfocusedField = true
-        return landed
+        )
+        return target?.takeIf { it.packageName?.toString() == pkg && it.isUnfocusedDictationField() }
+    }
+
+    /** Pins the destination before the clipboard button briefly borrows window focus. */
+    internal fun prepareImagePaste(): (suspend (ClipData) -> Boolean)? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !canUseVolumeKeys()) return null
+        val window = focusedAppWindow() ?: return null
+        val target = shortcutTarget() ?: if (!hasActiveEditor()) {
+            val node = window.root?.let(::onlyVisibleDictationField) ?: return null
+            // Keep the original, visible candidate even across the overlay focus change.
+            ShortcutTarget(node.packageName.toString(), node, null)
+        } else {
+            return null
+        }
+        val wasFocused = isSameFocusedEditor(target)
+        return paste@{ clip ->
+            val appRestored = withTimeoutOrNull(700) {
+                while (true) {
+                    val app = focusedAppWindow()
+                    if (app != null) return@withTimeoutOrNull app.id == window.id
+                    delay(16)
+                }
+                @Suppress("UNREACHABLE_CODE")
+                false
+            } == true
+            if (!appRestored || !canUseVolumeKeys()) return@paste false
+            if (!wasFocused && !isSameFocusedEditor(target)) {
+                focusVisibleEditor(target.node ?: return@paste false, requireShortcut = false)
+                    ?: return@paste false
+            }
+            val connection = withTimeoutOrNull(700) {
+                var editor = currentTextEditor()
+                while (editor == null || !isSameFocusedEditor(target)) {
+                    if (focusedAppWindow()?.id != window.id) return@withTimeoutOrNull null
+                    delay(16)
+                    editor = currentTextEditor()
+                }
+                if (editor.packageName != target.packageName ||
+                    !editor.contentMimeTypes.orEmpty().any { clip.description.hasMimeType(it) }
+                ) return@withTimeoutOrNull null
+                inputMethod?.currentInputConnection
+            } ?: return@paste false
+            if (focusedAppWindow()?.id != window.id || !isSameFocusedEditor(target)) return@paste false
+            runCatching {
+                systemService(ClipboardManager::class).setPrimaryClip(clip)
+                connection.performContextMenuAction(android.R.id.paste)
+                true
+            }.getOrDefault(false)
+        }
     }
 
     /** Null means no write was accepted and the same editor can safely be tried with focus. */
@@ -193,7 +266,7 @@ class DictateAccessibilityService : AccessibilityService() {
         return commitTextIntoFocused(suffix, expectedFocusedNode = target)
     }
 
-    private fun focusVisibleEditor(target: AccessibilityNodeInfo): ShortcutTarget? {
+    private fun focusVisibleEditor(target: AccessibilityNodeInfo, requireShortcut: Boolean = true): ShortcutTarget? {
         val actions = listOf(
             AccessibilityNodeInfo.AccessibilityAction.ACTION_FOCUS,
             AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK,
@@ -206,7 +279,7 @@ class DictateAccessibilityService : AccessibilityService() {
             val deadline = SystemClock.uptimeMillis() + VERIFY_WAIT_MS
             var matchingEditor: ShortcutTarget? = null
             do {
-                if (!shortcutInProgress || focusedAppWindow()?.id != target.windowId) return null
+                if ((requireShortcut && !shortcutInProgress) || focusedAppWindow()?.id != target.windowId) return null
                 val focused = shortcutTarget()
                 if (focused?.node != null) {
                     if (focused.node != target) return null
@@ -327,15 +400,11 @@ class DictateAccessibilityService : AccessibilityService() {
         updateEditableFocus()
         volumeShortcutObserver?.cancel()
         volumeShortcutObserver = CoroutineScope(Dispatchers.Main.immediate).launch {
-            prefs.dictate.volumeDownShortcutEnabled.asFlow().collect { enabled ->
-                val info = serviceInfo ?: return@collect
-                val flag = AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
-                val flags = if (enabled) info.flags or flag else info.flags and flag.inv()
+            combine(prefs.dictate.volumeDownShortcutEnabled.asFlow(), DictateController.state) { enabled, _ ->
+                enabled
+            }.collect { enabled ->
                 if (!enabled) volumeDownGesture.clear()
-                if (flags != info.flags) {
-                    info.flags = flags
-                    serviceInfo = info
-                }
+                updateVolumeKeyFilter()
             }
         }
         _connected.value = true
@@ -343,54 +412,159 @@ class DictateAccessibilityService : AccessibilityService() {
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
         when (event.keyCode) {
-            KeyEvent.KEYCODE_POWER, KeyEvent.KEYCODE_VOLUME_UP -> {
+            KeyEvent.KEYCODE_POWER -> {
                 volumeDownGesture.chordKey(event.deviceId, event.keyCode, event.action == KeyEvent.ACTION_DOWN)
                 return false
             }
+            KeyEvent.KEYCODE_VOLUME_UP -> return handleVolumeUp(event)
             KeyEvent.KEYCODE_VOLUME_DOWN -> Unit
             else -> return false
         }
         val deviceId = event.deviceId
         val downTime = event.downTime
         when (event.action) {
-            KeyEvent.ACTION_DOWN -> when (volumeDownGesture.keyDown(
-                deviceId, downTime, event.repeatCount > 0, canUseVolumeShortcut(),
-            )) {
-                VolumeDownGesture.Down.STARTED -> mainHandler.postDelayed({
-                    if (volumeDownGesture.takeHold(deviceId, downTime) && canUseVolumeShortcut()) {
-                        handleVolumeDownShortcut(held = true)
+            KeyEvent.ACTION_DOWN -> {
+                val repeating = event.repeatCount > 0
+                val target = if (repeating) null else volumeDownTarget()
+                when (volumeDownGesture.keyDown(deviceId, downTime, repeating, target)) {
+                    VolumeDownGesture.Down.STARTED -> if (target?.action == VolumeDownAction.HOLD) {
+                        mainHandler.postDelayed({
+                            if (volumeDownTarget() == target && volumeDownGesture.takeHold(deviceId, downTime)) {
+                                handleVolumeDownShortcut(dictate = true)
+                            }
+                        }, VolumeDownGesture.HOLD_MS)
                     }
-                }, VolumeDownGesture.HOLD_MS)
-                VolumeDownGesture.Down.REPEAT -> Unit
-                VolumeDownGesture.Down.PASSTHROUGH -> return false
-            }
-            KeyEvent.ACTION_UP -> when (volumeDownGesture.keyUp(deviceId, downTime, event.isCanceled)) {
-                VolumeDownGesture.Up.TAP -> mainHandler.post {
-                    if (canUseVolumeShortcut()) handleVolumeDownShortcut(held = false)
+                    VolumeDownGesture.Down.REPEAT -> Unit
+                    VolumeDownGesture.Down.PASSTHROUGH -> return false
                 }
-                VolumeDownGesture.Up.CONSUMED -> Unit
-                VolumeDownGesture.Up.PASSTHROUGH -> return false
+            }
+            KeyEvent.ACTION_UP -> {
+                val target = volumeDownGesture.targetFor(deviceId, downTime)
+                when (volumeDownGesture.keyUp(deviceId, downTime, event.isCanceled)) {
+                    VolumeDownGesture.Up.TAP -> mainHandler.post {
+                        if (target != null && volumeDownTarget() == target) {
+                            handleVolumeDownShortcut(dictate = target.action == VolumeDownAction.TAP)
+                        }
+                    }
+                    VolumeDownGesture.Up.CONSUMED -> Unit
+                    VolumeDownGesture.Up.PASSTHROUGH -> return false
+                }
             }
             else -> return false
         }
         return true
     }
 
-    private fun canUseVolumeShortcut(): Boolean =
-        prefs.dictate.volumeDownShortcutEnabled.get() &&
-            getSystemService(PowerManager::class.java).isInteractive &&
+    private fun updateVolumeKeyFilter() {
+        val info = serviceInfo ?: return
+        val flag = AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+        val enabled = prefs.dictate.volumeDownShortcutEnabled.get() || DictateController.isRecordingThroughOverlay ||
+            cancelledVolumeUpPresses.isNotEmpty()
+        val flags = if (enabled) info.flags or flag else info.flags and flag.inv()
+        if (flags != info.flags) {
+            info.flags = flags
+            serviceInfo = info
+        }
+    }
+
+    private fun handleVolumeUp(event: KeyEvent): Boolean {
+        val down = event.action == KeyEvent.ACTION_DOWN
+        val otherKeyDown = volumeDownGesture.hasOtherKeyDown(event.keyCode)
+        volumeDownGesture.chordKey(event.deviceId, event.keyCode, down)
+        if (cancelledVolumeUpPresses[event.deviceId] == event.downTime) {
+            if (event.action == KeyEvent.ACTION_UP) {
+                cancelledVolumeUpPresses.remove(event.deviceId)
+                updateVolumeKeyFilter()
+            }
+            return true
+        }
+        if (!down) return false
+        if (event.repeatCount > 0) {
+            volumePanelOpeningUntil = event.eventTime + VOLUME_PANEL_OPENING_MS
+            return false
+        }
+        cancelledVolumeUpPresses.remove(event.deviceId)
+        if (otherKeyDown || !DictateController.isRecordingThroughOverlay || !canUseVolumeKeys()) {
+            volumePanelOpeningUntil = event.eventTime + VOLUME_PANEL_OPENING_MS
+            updateVolumeKeyFilter()
+            return false
+        }
+
+        // Claim the full press before changing state so repeats and the release stay consumed after cancel.
+        cancelledVolumeUpPresses[event.deviceId] = event.downTime
+        DictateController.cancelOrDiscardSegment(this)
+        return true
+    }
+
+    private fun canUseVolumeKeys(): Boolean =
+        getSystemService(PowerManager::class.java).isInteractive &&
             !getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
-    private fun handleVolumeDownShortcut(held: Boolean) {
-        if (!held && Build.VERSION.SDK_INT < ANDROID_17_API) {
+    private fun volumeDownTarget(): VolumeDownGesture.Target? {
+        if (!prefs.dictate.volumeDownShortcutEnabled.get() || !canUseVolumeKeys()) return null
+        val rules = prefs.dictate.volumeDownShortcutAppRules.get()
+        val onlySelected = prefs.dictate.volumeDownShortcutOnlySelectedApps.get()
+        val pkg = if (rules.overrides.isEmpty()) null else currentAppPackage() ?: return null
+        val action = rules.actionFor(pkg, onlySelected, prefs.dictate.volumeDownShortcutSingleTap.get())
+        if (action == VolumeDownAction.LOWER_VOLUME || isVolumePanelShowing()) return null
+        if (prefs.dictate.volumeDownFollowsForegroundMedia.get()) {
+            val foreground = pkg ?: currentAppPackage()
+            if (foreground != null &&
+                (ForegroundMediaAccess.isPlaying(this, foreground) || isWhatsAppVoiceNotePlaying(foreground))
+            ) return null
+        }
+        return VolumeDownGesture.Target(pkg, action)
+    }
+
+    private fun isWhatsAppVoiceNotePlaying(pkg: String): Boolean {
+        if (pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b") return false
+        val root = foregroundAppWindowRoot() ?: rootInActiveWindow ?: return false
+        if (root.packageName?.toString() != pkg) return false
+        // WhatsApp voice notes can play without publishing a MediaSession. A visible pause button
+        // reports playback in this window and takes no signal from audio in other apps.
+        return root.findAccessibilityNodeInfosByText("Pause").any { control ->
+            if (!control.isVisibleToUser || !control.isEnabled || !control.isClickable) return@any false
+            val description = control.contentDescription?.toString()?.trim()
+            description.equals("Pause voice message", ignoreCase = true) ||
+                (description.equals("Pause", ignoreCase = true) &&
+                    control.viewIdResourceName?.substringAfter('/') in WHATSAPP_AUDIO_CONTROLS)
+        }
+    }
+
+    private fun isVolumePanelShowing(): Boolean {
+        // Cover the gap between a Volume Up press and publication of the system window.
+        if (SystemClock.uptimeMillis() < volumePanelOpeningUntil) return true
+        return windows.any { window ->
+            if (window.type != AccessibilityWindowInfo.TYPE_SYSTEM) return@any false
+            if (window.title?.toString() in VOLUME_PANEL_TITLES) return@any true
+            val root = window.root?.takeIf { it.packageName?.toString() == "com.android.systemui" }
+                ?: return@any false
+            // Samsung Sound Assistant exposes no window title but gives the slider its own view IDs.
+            val pending = ArrayDeque(listOf(root))
+            var remaining = 24
+            while (pending.isNotEmpty() && remaining-- > 0) {
+                val node = pending.removeFirst()
+                if (!node.isVisibleToUser) continue
+                if (node.viewIdResourceName in VOLUME_PANEL_VIEW_IDS) return@any true
+                for (index in 0 until node.childCount) node.getChild(index)?.let(pending::addLast)
+            }
+            false
+        }
+    }
+
+    private fun handleVolumeDownShortcut(dictate: Boolean) {
+        if (dictate && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+            bubble?.onShortcutInvoked() == true
+        ) return
+        if (!dictate && Build.VERSION.SDK_INT < ANDROID_17_API) {
             lowerVolume(getSystemService(AudioManager::class.java))
             return
         }
-        val activity = if (held) DictationShortcutActivity::class.java else VolumeDownTapActivity::class.java
+        val activity = if (dictate) DictationShortcutActivity::class.java else VolumeDownTapActivity::class.java
         runCatching {
             startActivity(Intent(this, activity).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                if (held) {
+                if (dictate) {
                     putExtra(DictationShortcutActivity.EXTRA_HARDWARE_SHORTCUT, true)
                 }
             })
@@ -537,6 +711,34 @@ class DictateAccessibilityService : AccessibilityService() {
         windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
     }.getOrDefault(false)
 
+    private fun minimizeKeyboardForDictation() {
+        // The shortcut activity can briefly obscure the IME window while the original editor regains focus.
+        if (!minimizeKeyboardIfShown()) mainHandler.postDelayed(retryKeyboardMinimization, IME_SETTLE_MS)
+    }
+
+    private fun minimizeKeyboardIfShown(): Boolean {
+        if (!DictateController.isRecordingThroughOverlay || !prefs.dictate.minimizeKeyboardDuringDictation.get() ||
+            keyboardShowModeBeforeDictation != null || !allowsShortcutIn(_foregroundPackage.value ?: return false)
+        ) return true
+        if (!isImeWindowShown()) return false
+
+        // A show-mode override hides the keyboard without taking focus from its editor.
+        val controller = softKeyboardController
+        val previousMode = controller.showMode
+        if (previousMode != SHOW_MODE_HIDDEN && controller.setShowMode(SHOW_MODE_HIDDEN)) {
+            keyboardShowModeBeforeDictation = previousMode
+        }
+        return true
+    }
+
+    internal fun restoreKeyboardAfterDictation() {
+        mainHandler.removeCallbacks(retryKeyboardMinimization)
+        val previousMode = keyboardShowModeBeforeDictation ?: return
+        keyboardShowModeBeforeDictation = null
+        val controller = softKeyboardController
+        if (controller.showMode == SHOW_MODE_HIDDEN) controller.setShowMode(previousMode)
+    }
+
     /**
      * Starts listening for the display turning off and on. Both actions are sent to runtime-registered
      * receivers only — a manifest entry would never fire — and they are protected system broadcasts, so the
@@ -586,7 +788,12 @@ class DictateAccessibilityService : AccessibilityService() {
     private fun refreshScreenState() {
         val on = runCatching { systemService(PowerManager::class).isInteractive }.getOrDefault(true)
         if (_screenOn.value != on) {
-            if (!on) volumeDownGesture.clear()
+            if (!on) {
+                volumeDownGesture.clear()
+                cancelledVolumeUpPresses.clear()
+                volumePanelOpeningUntil = 0L
+                updateVolumeKeyFilter()
+            }
             _screenOn.value = on
             flogDebug { "screen interactive = $on" }
         }
@@ -650,13 +857,15 @@ class DictateAccessibilityService : AccessibilityService() {
      * a fallback rather than a source leaves the churn argument above intact.
      */
     private fun currentAppPackage(): String? = runCatching {
-        val fromAppWindow = windows
-            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-            .sortedByDescending { it.isFocused }
-            .firstOrNull()
-            ?.root?.packageName?.toString()
+        val fromAppWindow = foregroundAppWindowRoot()?.packageName?.toString()
         fromAppWindow ?: rootInActiveWindow?.packageName?.toString() ?: lastWindowStatePackage
     }.getOrNull()
+
+    private fun foregroundAppWindowRoot(): AccessibilityNodeInfo? = windows
+        .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        .sortedByDescending { it.isFocused }
+        .firstOrNull()
+        ?.root
 
     /** Whether the Dictate keyboard itself is the currently selected input method (handles .debug). */
     private fun isDictateKeyboardActive(): Boolean {
@@ -1308,12 +1517,13 @@ class DictateAccessibilityService : AccessibilityService() {
             flogDebug { "clipboard: not ours to clear" }
             return
         }
-        if (prefs.dictate.floatingButtonCopyToClipboard.get()) {
+        if (prefs.dictate.alwaysCopyTranscription.get()) {
             flogDebug { "clipboard: kept, the always-copy setting wants it there" }
             return
         }
         val clipboard = getSystemService(ClipboardManager::class.java) ?: return
         mainHandler.postDelayed({
+            if (lastClipText != text || prefs.dictate.alwaysCopyTranscription.get()) return@postDelayed
             val cleared = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     clipboard.clearPrimaryClip()
@@ -1515,35 +1725,202 @@ class DictateAccessibilityService : AccessibilityService() {
      * the plain input-focus lookup used before could return a different node than the one the text just
      * went into, which is the staleness #161 fixed for the insert but not for Enter.
      */
-    private fun performEnterOnFocused(): Boolean {
-        if (shortcutInProgress && shortcutUsedUnfocusedField) return false
+    private fun performEnterOnFocused(expected: ShortcutTarget? = null): Boolean {
+        if (expected != null && !isSameFocusedEditor(expected)) return false
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return commitTextIntoFocused("\n")
-        val node = dictationTarget()
-        if (node != null &&
-            node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-        ) {
-            return true
-        }
-        // Second try through the input connection we already hold — the same call the keyboard path
-        // makes (EditorInstance.performEnterAction). Some fields accept the editor action while
-        // refusing the node action. The action is the one the field itself declares in its imeOptions
-        // (Send in a chat box, Search in a search bar, …); a field declaring none gets nothing, since
-        // guessing one would send a message the writer had not finished.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val node = if (expected != null) expected.node else dictationTarget()
+        val enterAction = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER
+        // Dispatch through one channel. A node action can deliver Enter even when its return value is
+        // false, so following it with an input-connection action can send the same draft twice.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (node == null || !isInsideImeWindow(node))) {
             val method = inputMethod
+            val editor = currentTextEditor()?.takeIf { expected == null || it.packageName == expected.packageName }
             val connection = method?.currentInputConnection
-            val action = method?.currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
-            if (connection != null && action != null &&
-                action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED
-            ) {
+            val action = editor?.let {
+                if (it.actionLabel != null && it.actionId != 0) it.actionId
+                else it.imeOptions and EditorInfo.IME_MASK_ACTION
+            }
+            if (connection != null && editor != null) {
+                if (expected != null && !isSameFocusedEditor(expected)) return false
+                if (action != null && (editor.actionLabel != null && editor.actionId != 0 ||
+                        action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED)) {
+                    return runCatching {
+                        connection.performEditorAction(action)
+                        true
+                    }.getOrDefault(false)
+                }
+                if (node != null && enterAction in node.actionList) return node.performAction(enterAction.id)
                 return runCatching {
-                    connection.performEditorAction(action)
+                    connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                    connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
                     true
                 }.getOrDefault(false)
             }
         }
-        flogDebug { "auto-enter refused by the focused field" }
-        return false
+        return node?.performAction(enterAction.id) == true
+    }
+
+    private fun isSameFocusedEditor(expected: ShortcutTarget): Boolean {
+        val current = shortcutTarget() ?: return false
+        if (current.packageName != expected.packageName) return false
+        // A keyboard hide can rebind the connection while the same accessibility node stays focused.
+        return if (expected.node != null) current.node == expected.node else current.editorId == expected.editorId
+    }
+
+    private fun submitDictatedText(
+        pkg: String,
+        windowId: Int,
+        prepared: ShortcutTarget?,
+        editor: EditorInfo?,
+        text: String,
+    ): Boolean {
+        val submitted = text.trim()
+        if (submitted.isEmpty()) return recordAutoEnter(pkg, R.string.dictation_auto_enter_no_text)
+        val inferred = shortcutUnfocusedField
+        val preparedNode = prepared?.node
+        if (inferred != null && preparedNode != null && inferred != preparedNode) {
+            return recordAutoEnter(pkg, R.string.dictation_auto_enter_moved)
+        }
+        if (prepared == null && inferred == null) return recordAutoEnter(pkg, R.string.dictation_auto_enter_no_editor)
+        val expectedNode = preparedNode ?: inferred
+        val isChatGpt = pkg == CHATGPT_PACKAGE
+        val waitForSend = pkg in MESSAGING_COMPOSER_PACKAGES
+        val deadline = SystemClock.uptimeMillis() + if (isChatGpt) CHATGPT_SEND_WAIT_MS else AUTO_ENTER_WAIT_MS
+        var verified = false
+        do {
+            if (autoEnterAppWindow()?.id != windowId) return recordAutoEnter(pkg, R.string.dictation_auto_enter_moved)
+            val current = shortcutTarget()
+            val currentEditor = currentTextEditor()?.takeIf { it.packageName == pkg }
+            val sameConnection = editor != null && editor === currentEditor
+            val focused = current?.takeIf {
+                it.packageName == pkg && (if (expectedNode != null) {
+                    it.node == expectedNode || it.node == null && sameConnection
+                } else sameConnection)
+            }
+            // ChatGPT can publish an input connection before it publishes the composer node.
+            // Wait for the pinned node in that case. A different focused node still ends the attempt.
+            val rebinding = isChatGpt && expectedNode != null && current?.packageName == pkg && current.node == null
+            if (current != null && focused == null && !rebinding) {
+                return recordAutoEnter(pkg, R.string.dictation_auto_enter_moved)
+            }
+            val node = expectedNode ?: focused?.node
+            val visibleText = readNodeText(node)
+            if (node?.isPassword == true) return recordAutoEnter(pkg, R.string.dictation_auto_enter_no_editor)
+            val connectionVerified = focused != null && currentEditor != null &&
+                (node == null || !isInsideImeWindow(node)) &&
+                readBeforeSelection(submitted.length + VERIFY_WINDOW_PAD)?.trimEnd()?.endsWith(submitted) == true
+            verified = visibleText?.contains(submitted) == true || connectionVerified
+            if (verified && node != null && node.isVisibleToUser) {
+                val send = composerSendButton(node, pkg)
+                if (send != null && autoEnterAppWindow()?.id == windowId &&
+                    (focused == null && !hasActiveEditor() || focused != null && isSameFocusedEditor(focused)) &&
+                    (readNodeText(node)?.contains(submitted) == true ||
+                        connectionVerified && readBeforeSelection(submitted.length + VERIFY_WINDOW_PAD)
+                            ?.trimEnd()?.endsWith(submitted) == true) &&
+                    send.label.refresh() && send.label.isComposerSendLabel(pkg) &&
+                    send.button.refresh() && send.button.isVisibleToUser && send.button.isEnabled &&
+                    send.label.composerClickTarget(pkg) == send.button
+                ) {
+                    val accepted = send.button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    val result = if (accepted) R.string.dictation_auto_enter_send_requested
+                        else R.string.dictation_auto_enter_no_action
+                    return recordAutoEnter(pkg, result, accepted)
+                }
+            }
+            if (focused != null && verified && (!waitForSend || SystemClock.uptimeMillis() >= deadline)) {
+                // The ChatGPT composer is multiline. A plain Enter can add a newline to the draft.
+                if (isChatGpt && currentEditor?.advertisesSend() != true) break
+                val requested = performEnterOnFocused(expected = focused)
+                val result = if (requested) R.string.dictation_auto_enter_enter_requested
+                    else R.string.dictation_auto_enter_no_action
+                return recordAutoEnter(pkg, result, requested)
+            }
+            if (SystemClock.uptimeMillis() >= deadline) break
+            SystemClock.sleep(VERIFY_POLL_MS)
+        } while (true)
+        return recordAutoEnter(pkg, if (verified) R.string.dictation_auto_enter_no_action
+            else R.string.dictation_auto_enter_no_text)
+    }
+
+    private data class ComposerSendControl(val label: AccessibilityNodeInfo, val button: AccessibilityNodeInfo)
+
+    private fun EditorInfo.advertisesSend(): Boolean =
+        if (actionLabel != null && actionId != 0) {
+            actionLabel.toString().trim().lowercase() in COMPOSER_SEND_LABELS
+        } else (imeOptions and EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_SEND
+
+    /** A composer may support a visible Send button while its Enter action only inserts a line break. */
+    private fun composerSendButton(field: AccessibilityNodeInfo, pkg: String): ComposerSendControl? {
+        if (pkg !in MESSAGING_COMPOSER_PACKAGES || field.isNavigationField()) return null
+        val nearby = Rect().also(field::getBoundsInScreen)
+        if (nearby.isEmpty) return null
+        val padding = (96 * resources.displayMetrics.density).toInt()
+        nearby.inset(-padding, -padding)
+        val bounds = Rect()
+        val composer = if (pkg == CHATGPT_PACKAGE) chatGptComposerRoot(field, nearby.height()) else null
+        val searchRoot = composer ?: windows.firstOrNull { it.id == field.windowId }?.root ?: return null
+        val pending = ArrayDeque(listOf(searchRoot))
+        var result: ComposerSendControl? = null
+        var remaining = 160
+        while (pending.isNotEmpty() && remaining-- > 0) {
+            val node = pending.removeFirst()
+            if (node == field) continue
+            node.getBoundsInScreen(bounds)
+            if (!node.isVisibleToUser || !Rect.intersects(nearby, bounds)) continue
+            if (node.isComposerSendLabel(pkg)) {
+                val button = node.composerClickTarget(pkg)
+                if (button != null && button.windowId == field.windowId && button.isVisibleToUser &&
+                    button.isEnabled && button.packageName?.toString() == pkg
+                ) {
+                    if (result != null && result.button != button) return null
+                    result = ComposerSendControl(node, button)
+                }
+            }
+            for (index in 0 until node.childCount) node.getChild(index)?.let(pending::addLast)
+        }
+        return result.takeIf { pending.isEmpty() }
+    }
+
+    /** The composer and its controls share a short container underneath the conversation. */
+    private fun chatGptComposerRoot(field: AccessibilityNodeInfo, maxHeight: Int): AccessibilityNodeInfo? {
+        val bounds = Rect()
+        return generateSequence(field.parent) { it.parent }
+            .take(12)
+            .takeWhile {
+                it.getBoundsInScreen(bounds)
+                it.windowId == field.windowId && !bounds.isEmpty && bounds.height() <= maxHeight
+            }
+            .lastOrNull()
+    }
+
+    private fun AccessibilityNodeInfo.composerClickTarget(pkg: String): AccessibilityNodeInfo? {
+        if (isClickable) return this
+        val wrapper = parent ?: return null
+        if (wrapper.isClickable) return wrapper
+        if (pkg != CHATGPT_PACKAGE) return null
+
+        // Compose can add several wrappers between the labeled icon and the Send action.
+        val labelBounds = Rect().also(::getBoundsInScreen)
+        val buttonBounds = Rect()
+        val maxButtonSize = (96 * resources.displayMetrics.density).toInt()
+        val button = generateSequence(wrapper.parent) { it.parent }.take(6).firstOrNull { it.isClickable }
+        return button?.takeIf {
+            it.getBoundsInScreen(buttonBounds)
+            !labelBounds.isEmpty && buttonBounds.contains(labelBounds) &&
+                buttonBounds.width() <= maxButtonSize && buttonBounds.height() <= maxButtonSize
+        }
+    }
+
+    private fun AccessibilityNodeInfo.isComposerSendLabel(pkg: String): Boolean =
+        packageName?.toString() == pkg && isVisibleToUser && isEnabled &&
+            (viewIdResourceName?.takeIf { it.startsWith("$pkg:id/") }?.substringAfterLast('/') in COMPOSER_SEND_IDS ||
+                contentDescription?.toString()?.trim()?.lowercase() in COMPOSER_SEND_LABELS ||
+                text?.toString()?.trim()?.lowercase() in COMPOSER_SEND_LABELS)
+
+    private fun recordAutoEnter(pkg: String?, message: Int, requested: Boolean = false): Boolean {
+        _lastAutoEnterResult.value = AutoEnterResult(pkg, message)
+        Log.i(LOG_TAG, "autoEnter package=$pkg result=${resources.getResourceEntryName(message)}")
+        return requested
     }
 
     /** Clamps a selection index into [0, length]; a missing index (-1) maps to the end (append). */
@@ -1557,6 +1934,9 @@ class DictateAccessibilityService : AccessibilityService() {
             volumeShortcutObserver?.cancel()
             volumeShortcutObserver = null
             volumeDownGesture.clear()
+            cancelledVolumeUpPresses.clear()
+            volumePanelOpeningUntil = 0L
+            restoreKeyboardAfterDictation()
             endShortcut()
             // A bubble dictation belongs to this service, and nothing else ends it now that the keyboard
             // window closing no longer does (#293). Before the bubble and the microphone foreground go,
@@ -1592,6 +1972,7 @@ class DictateAccessibilityService : AccessibilityService() {
                 startForeground(NOTIF_ID, notification)
             }
             isForeground = true
+            recordingNotification = notification
         }
         return isForeground
     }
@@ -1601,6 +1982,30 @@ class DictateAccessibilityService : AccessibilityService() {
         if (!isForeground) return
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         isForeground = false
+        recordingNotification = null
+    }
+
+    internal suspend fun takeRearPhoto(displayRotation: Int, onTakingPhoto: () -> Unit): ClipData? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !canUseVolumeKeys() ||
+            checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+        ) return null
+        val notification = recordingNotification ?: return null
+        val micType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        return try {
+            startForeground(NOTIF_ID, notification, micType or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
+            withTimeoutOrNull(5_000) {
+                OverlayRearCamera.capture(this@DictateAccessibilityService, displayRotation, onTakingPhoto)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            flogDebug { "Rear camera capture failed: ${e.javaClass.simpleName}" }
+            null
+        } finally {
+            if (recordingNotification === notification) {
+                runCatching { startForeground(NOTIF_ID, notification, micType) }
+            }
+        }
     }
 
     private fun buildNotification(text: String, shortcut: Boolean): Notification {
@@ -1630,12 +2035,22 @@ class DictateAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val ANDROID_17_API = 37
+        private const val IME_SETTLE_MS = 300L
         private const val NOTIF_ID = 0xD1C7
         private const val NOTIF_CHANNEL = "dictate_overlay_recording"
         private const val CLIPBOARD_CLEAR_DELAY_MS = 400L
         private const val MAX_EDITABLE_SEARCH_DEPTH = 6
         /** Tag for the one commit line that survives a release build, unlike [flogDebug]. */
         private const val LOG_TAG = "DictateOverlay"
+        private const val VOLUME_PANEL_OPENING_MS = 250L
+        private val VOLUME_PANEL_TITLES = setOf("VolumeDialogImpl", "VolumeStarStandardWindow")
+        private val VOLUME_PANEL_VIEW_IDS = setOf(
+            "com.android.systemui:id/volume_dialog",
+            "com.android.systemui:id/volume_panel_view",
+            "com.android.systemui:id/volume_row_slider",
+            "com.samsung.android.soundassistant:id/volume_seekbar",
+            "com.samsung.android.soundassistant:id/volume_star_row_container",
+        )
         // Floating-button commit reliability (#161): resolve + focus the field the user sees so the input
         // connection binds to it, retry briefly while the host app rebuilds its field right after a send.
         private const val COMMIT_ATTEMPTS = 2
@@ -1813,6 +2228,17 @@ class DictateAccessibilityService : AccessibilityService() {
             val id = resourceId.orEmpty().substringAfterLast('/').lowercase()
             return listOf("url_bar", "address_bar", "omnibox", "search").any(id::contains)
         }
+        private const val CHATGPT_PACKAGE = "com.openai.chatgpt"
+        private val WHATSAPP_AUDIO_CONTROLS = setOf(
+            "audio_control_btn", "out_of_chat_playback_btn", "voice_note_draft_playback_btn_v2",
+        )
+        private val MESSAGING_COMPOSER_PACKAGES = setOf(CHATGPT_PACKAGE, "com.whatsapp")
+        private val COMPOSER_SEND_LABELS = setOf("send", "send message", "send prompt")
+        private val COMPOSER_SEND_IDS = setOf("send", "send_button", "send_message", "send_message_button")
+        private const val AUTO_ENTER_WAIT_MS = 1200L
+        private const val CHATGPT_SEND_WAIT_MS = 1800L
+        private val _lastAutoEnterResult = MutableStateFlow<AutoEnterResult?>(null)
+        val lastAutoEnterResult = _lastAutoEnterResult.asStateFlow()
         // Debounce window for focus re-checks so a typing burst triggers at most one focused-node fetch.
         private const val FOCUS_UPDATE_DEBOUNCE_MS = 150L
         // How long after the bubble changed one of its own windows a windows-changed event still counts
@@ -1872,7 +2298,11 @@ class DictateAccessibilityService : AccessibilityService() {
 
 
         fun invokeShortcut() {
-            instance?.bubble?.onShortcutInvoked()
+            instance?.bubble?.onShortcutInvoked(fromActivity = true)
+        }
+
+        internal fun onOverlayRecordingStarted() {
+            instance?.minimizeKeyboardForDictation()
         }
 
         private fun focusedEditor() = instance?.takeIf { !it.shortcutInProgress || it.shortcutTarget() != null }
@@ -1903,6 +2333,23 @@ class DictateAccessibilityService : AccessibilityService() {
 
         /** Presses Enter / the editor action on the focused field; false when unavailable. */
         fun performEnter(): Boolean = focusedEditor()?.performEnterOnFocused() ?: false
+
+        internal fun prepareAutoEnter(rules: DictationAppRules, default: Boolean): ((String) -> Boolean)? {
+            val service = instance ?: return null
+            val appWindow = service.autoEnterAppWindow()
+            val target = service.shortcutTarget()
+            val pkg = target?.packageName ?: appWindow?.root?.packageName?.toString() ?: service.currentAppPackage()
+            if (pkg == null || appWindow == null || target == null && !service.shortcutInProgress) {
+                service.recordAutoEnter(pkg, R.string.dictation_auto_enter_no_editor)
+                return null
+            }
+            if (!DictateController.overlayAutoEnterEnabled(pkg, rules, default)) {
+                service.recordAutoEnter(pkg, R.string.dictation_auto_enter_disabled)
+                return null
+            }
+            val editor = service.currentTextEditor()?.takeIf { it.packageName == pkg }
+            return { text -> service.submitDictatedText(pkg, appWindow.id, target, editor, text) }
+        }
 
         /** Removes the last inserted [text] from the focused field (undo, #133); false when unavailable. */
         fun deleteLastText(text: String): Boolean = focusedEditor()?.deleteLastTextFromFocused(text) ?: false

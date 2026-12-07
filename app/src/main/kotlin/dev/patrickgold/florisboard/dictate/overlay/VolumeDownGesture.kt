@@ -1,24 +1,31 @@
 package dev.patrickgold.florisboard.dictate.overlay
 
+import dev.patrickgold.florisboard.dictate.VolumeDownAction
+
 /** Pairs each consumed key down with its release and runs at most one action per press. */
 internal class VolumeDownGesture {
     enum class Down { STARTED, REPEAT, PASSTHROUGH }
     enum class Up { TAP, CONSUMED, PASSTHROUGH }
 
-    private data class Press(val downTime: Long, var holdPending: Boolean = true)
+    data class Target(val packageName: String?, val action: VolumeDownAction)
+
+    private data class Press(val downTime: Long, val target: Target, var holdPending: Boolean = true)
 
     private val presses = mutableMapOf<Int, Press>()
     private val chordKeys = mutableSetOf<Pair<Int, Int>>()
 
-    fun keyDown(deviceId: Int, downTime: Long, repeat: Boolean, enabled: Boolean): Down {
+    fun keyDown(deviceId: Int, downTime: Long, repeat: Boolean, target: Target?): Down {
         if (presses[deviceId]?.downTime == downTime) return Down.REPEAT
         if (repeat) return Down.PASSTHROUGH
         presses.remove(deviceId)
-        if (!enabled || chordKeys.isNotEmpty()) return Down.PASSTHROUGH
+        if (target == null || chordKeys.isNotEmpty()) return Down.PASSTHROUGH
 
-        presses[deviceId] = Press(downTime)
+        presses[deviceId] = Press(downTime, target)
         return Down.STARTED
     }
+
+    fun targetFor(deviceId: Int, downTime: Long): Target? =
+        presses[deviceId]?.takeIf { it.downTime == downTime }?.target
 
     /** Called by the timer. A release, a chord, or an earlier timer can already have handled it. */
     fun takeHold(deviceId: Int, downTime: Long): Boolean {
@@ -42,6 +49,8 @@ internal class VolumeDownGesture {
             chordKeys.remove(key)
         }
     }
+
+    fun hasOtherKeyDown(keyCode: Int): Boolean = presses.isNotEmpty() || chordKeys.any { it.second != keyCode }
 
     fun clear() {
         presses.clear()

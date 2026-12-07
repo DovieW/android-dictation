@@ -170,8 +170,8 @@ not even on first use.
   - ML Kit Text Recognition v2 (com.google.mlkit:text-recognition), © Google LLC, Apache License 2.0.
     https://developers.google.com/ml-kit/vision/text-recognition/v2
 
-No camera permission is declared for this: the system camera app takes the picture and hands the file
-back, and the photo is deleted from our cache as soon as it has been read.
+For text scanning, the system camera app takes the picture and hands the file back. The photo is
+deleted from our cache as soon as it has been read.
 
 
 10. On-device translation models and engine (the translate bar)

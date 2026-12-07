@@ -3,6 +3,12 @@
     <cache-path
         name="backup"
         path="backup-and-restore/"/>
+    <files-path
+        name="dictation_clipboard_images"
+        path="dictation-clipboard-images/"/>
+    <cache-path
+        name="dictation_camera"
+        path="dictation-camera/"/>
     <!-- Downloaded GIFs/stickers served to the target app via the Commit Content API. -->
     <cache-path
         name="gif_media"

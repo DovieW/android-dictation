@@ -23,7 +23,10 @@ import dev.patrickgold.florisboard.app.settings.theme.ColorPreferenceSerializer
 import dev.patrickgold.florisboard.app.settings.theme.DisplayKbdAfterDialogs
 import dev.patrickgold.florisboard.app.settings.theme.SnyggLevel
 import dev.patrickgold.florisboard.app.setup.NotificationPermissionState
+import dev.patrickgold.florisboard.dictate.AutoEnterPause
 import dev.patrickgold.florisboard.dictate.DictateFloatingButtonAppScope
+import dev.patrickgold.florisboard.dictate.DictationAppRules
+import dev.patrickgold.florisboard.dictate.VolumeDownAppRules
 import dev.patrickgold.florisboard.dictate.DictateFloatingButtonDesign
 import dev.patrickgold.florisboard.dictate.DictateFloatingButtonShowWhen
 import dev.patrickgold.florisboard.dictate.DictateLongformMode
@@ -575,6 +578,32 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
             default = false,
         )
 
+        val volumeDownShortcutSingleTap = boolean(
+            key = "dictate__volume_down_shortcut_single_tap",
+            default = false,
+        )
+
+        val volumeDownFollowsForegroundMedia = boolean(
+            key = "dictate__volume_down_follows_foreground_media",
+            default = true,
+        )
+
+        val volumeDownShortcutOnlySelectedApps = boolean(
+            key = "dictate__volume_down_shortcut_only_selected_apps",
+            default = false,
+        )
+
+        val volumeDownShortcutAppRules = custom(
+            key = "dictate__volume_down_shortcut_app_rules",
+            default = VolumeDownAppRules(),
+            serializer = VolumeDownAppRules.Serializer,
+        )
+
+        val minimizeKeyboardDuringDictation = boolean(
+            key = "dictate__minimize_keyboard_during_dictation",
+            default = true,
+        )
+
         // Floating dictation button (issue #88): the in-app master toggle. The bubble only shows when
         // this is on AND the DictateAccessibilityService is enabled in the system accessibility settings
         // (the latter is the actual permission; this lets the user hide the bubble without digging into
@@ -656,6 +685,14 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
             key = "dictate__floating_button_cancel_enabled",
             default = true,
         )
+        val overlayClipboardImageLimit = int(
+            key = "dictate__overlay_clipboard_image_limit",
+            default = 8,
+        )
+        val overlayScreenshotFolder = string(
+            key = "dictate__overlay_screenshot_folder",
+            default = "",
+        )
         val floatingButtonPauseEnabled = boolean(
             key = "dictate__floating_button_pause_enabled",
             default = false,
@@ -667,12 +704,8 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
             key = "dictate__floating_button_undo_enabled",
             default = false,
         )
-        // Safety net (issue #214): unconditionally copy every floating-button dictation to the system
-        // clipboard, so nothing is lost if the accessibility insert is silently swallowed (the known
-        // "green check but no text" failure) — the user can then just paste it manually. Off by default
-        // because it overwrites the clipboard on every dictation (and shows a system clipboard toast on
-        // some OEMs like Samsung).
-        val floatingButtonCopyToClipboard = boolean(
+        // Keep the key used by the original floating-button setting so saved choices carry over.
+        val alwaysCopyTranscription = boolean(
             key = "dictate__floating_button_copy_to_clipboard",
             default = false,
         )
@@ -703,7 +736,24 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
         // Press Enter / trigger the editor action automatically after committing a transcription.
         val autoEnter = boolean(
             key = "dictate__auto_enter",
-            default = false,
+            default = true,
+        )
+        val autoEnterPauseMinutes = int(
+            key = "dictate__auto_enter_pause_minutes",
+            default = AutoEnterPause.DEFAULT_MINUTES,
+        )
+        val autoEnterPausedAt = long(
+            key = "dictate__auto_enter_paused_at",
+            default = AutoEnterPause.UNSET,
+        )
+        val legacyAutoEnterPausedUntil = long(
+            key = "dictate__auto_enter_paused_until",
+            default = 0L,
+        )
+        val autoEnterRules = custom(
+            key = "dictate__auto_enter_rules",
+            default = DictationAppRules(),
+            serializer = DictationAppRules.Serializer,
         )
         // Commit the transcription all at once (true) or "type" it out character by character (false).
         val instantOutput = boolean(

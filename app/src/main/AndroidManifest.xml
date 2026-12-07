@@ -12,6 +12,9 @@
 
     <!-- Permission needed to record audio for Dictate voice transcription -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
 
     <!-- Permissions needed to optionally route Dictate recording through a Bluetooth microphone
          and to manage audio focus / SCO routing while recording -->
@@ -25,6 +28,7 @@
          itself to a microphone foreground service while recording so background mic capture is allowed -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA"/>
     <!-- On-device model downloads that keep running in the background (issue #207). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
 
@@ -94,7 +98,7 @@
             android:name="dev.patrickgold.florisboard.dictate.overlay.DictateAccessibilityService"
             android:label="@string/floris_app_name"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
-            android:foregroundServiceType="microphone"
+            android:foregroundServiceType="microphone|camera"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService"/>
@@ -102,6 +106,20 @@
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config"/>
+        </service>
+
+        <!-- Android grants access to other apps' media sessions through an enabled notification listener. -->
+        <service
+            android:name="dev.patrickgold.florisboard.dictate.overlay.ForegroundMediaAccess"
+            android:label="@string/dictate__permissions_media_service"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.service.notification.disabled_filter_types"
+                android:value="ongoing|conversations|alerting|silent"/>
         </service>
 
         <!-- Spellchecker service -->
@@ -244,7 +262,7 @@
             android:excludeFromRecents="true"
             android:taskAffinity="${applicationId}.shortcut"
             android:windowSoftInputMode="stateUnchanged|adjustNothing"
-            android:theme="@android:style/Theme.Material.NoActionBar.TranslucentDecor" />
+            android:theme="@style/DictationShortcutTheme" />
 
         <receiver
             android:name="dev.patrickgold.florisboard.dictate.overlay.KnoxSideKeyReceiver"
@@ -261,7 +279,14 @@
             android:excludeFromRecents="true"
             android:taskAffinity="${applicationId}.shortcut"
             android:windowSoftInputMode="stateUnchanged|adjustNothing"
-            android:theme="@android:style/Theme.Material.NoActionBar.TranslucentDecor" />
+            android:theme="@style/DictationShortcutTheme" />
+
+        <activity
+            android:name="dev.patrickgold.florisboard.dictate.overlay.OverlayCameraPermissionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.shortcut"
+            android:theme="@style/DictationShortcutTheme" />
 
         <!-- The launcher entry is also the entry point for Samsung RegiStar. -->
         <activity-alias
@@ -333,8 +358,6 @@
              this one opens the system camera (or the photo picker) and leaves the image in the cache.
              NB: no android:noHistory, for the same reason as the trampoline above – the camera coming
              to the foreground would destroy it and its result would never arrive.
-             No CAMERA permission is declared anywhere in this manifest, and that is what makes the
-             feature possible: ACTION_IMAGE_CAPTURE is only gated on apps that declare it.
              android:taskAffinity="" is load-bearing and was learned the hard way: without it this
              activity joins the *settings app's* task, the camera stacks on top of that, and finishing
              brings the settings app forward instead of the app the user was typing in. They never got

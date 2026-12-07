@@ -71,10 +71,13 @@ import dev.patrickgold.florisboard.app.settings.dictate.DictateWearScreen
 import dev.patrickgold.florisboard.app.settings.dictate.DictatePromptLibraryScreen
 import dev.patrickgold.florisboard.app.settings.dictate.DictatePromptsScreen
 import dev.patrickgold.florisboard.app.settings.dictate.DictateFloatingButtonAppsScreen
+import dev.patrickgold.florisboard.app.settings.dictate.DictateAutoEnterAppsScreen
+import dev.patrickgold.florisboard.app.settings.dictate.DictateVolumeDownAppsScreen
 import dev.patrickgold.florisboard.app.settings.dictate.DictateFloatingButtonScreen
 import dev.patrickgold.florisboard.app.settings.dictate.DictateFormattingScreen
 import dev.patrickgold.florisboard.app.settings.dictate.DictateLayoutScreen
 import dev.patrickgold.florisboard.app.settings.dictate.DictateOutputScreen
+import dev.patrickgold.florisboard.app.settings.dictate.DictatePermissionsScreen
 import dev.patrickgold.florisboard.app.settings.dictate.DictateRecordingScreen
 import dev.patrickgold.florisboard.app.settings.dictate.DictateRewordingScreen
 import dev.patrickgold.florisboard.app.settings.dictate.DictateScreen
@@ -142,6 +145,10 @@ object Routes {
         object Dictate
 
         @Serializable
+        @Deeplink("settings/dictate/permissions")
+        object DictatePermissions
+
+        @Serializable
         @Deeplink("settings/dictate/languages")
         object DictateLanguages
 
@@ -200,6 +207,14 @@ object Routes {
         @Serializable
         @Deeplink("settings/dictate/output")
         object DictateOutput
+
+        @Serializable
+        @Deeplink("settings/dictate/output/auto-enter")
+        object DictateAutoEnterApps
+
+        @Serializable
+        @Deeplink("settings/dictate/volume-down/apps")
+        object DictateVolumeDownApps
 
         @Serializable
         @Deeplink("settings/dictate/layout")
@@ -406,6 +421,7 @@ object Routes {
             composableWithDeepLink(Settings.Search::class) { SettingsSearchScreen() }
 
             composableWithDeepLink(Settings.Dictate::class) { DictateScreen() }
+            composableWithDeepLink(Settings.DictatePermissions::class) { DictatePermissionsScreen() }
             composableWithDeepLink(Settings.DictateLanguages::class) { DictateLanguagesScreen() }
             composableWithDeepLink(Settings.DictateProviders::class) { DictateProvidersScreen() }
             composableWithDeepLink(Settings.DictateProvidersAdd::class) { DictateAddProviderScreen() }
@@ -417,6 +433,8 @@ object Routes {
             composableWithDeepLink(Settings.DictateFormatting::class) { DictateFormattingScreen() }
             composableWithDeepLink(Settings.DictateRecording::class) { DictateRecordingScreen() }
             composableWithDeepLink(Settings.DictateOutput::class) { DictateOutputScreen() }
+            composableWithDeepLink(Settings.DictateAutoEnterApps::class) { DictateAutoEnterAppsScreen() }
+            composableWithDeepLink(Settings.DictateVolumeDownApps::class) { DictateVolumeDownAppsScreen() }
             composableWithDeepLink(Settings.DictateLayout::class) { DictateLayoutScreen() }
             composableWithDeepLink(Settings.DictateStats::class) { DictateStatsScreen() }
             composableWithDeepLink(Settings.DictateHistory::class) { DictateHistoryScreen() }

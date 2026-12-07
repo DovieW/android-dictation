@@ -11,7 +11,11 @@
 package dev.patrickgold.florisboard.app.settings.dictate
 
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,14 +43,17 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.BrightnessHigh
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.automirrored.filled.ShortText
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Keyboard
@@ -57,6 +64,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.ModelTraining
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Spellcheck
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Vibration
@@ -93,9 +101,11 @@ import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import dev.patrickgold.florisboard.app.LocalNavController
 import dev.patrickgold.florisboard.app.Routes
 import dev.patrickgold.florisboard.dictate.DictateLanguages
+import dev.patrickgold.florisboard.dictate.AutoEnterPause
 import dev.patrickgold.florisboard.dictate.DictateLegacyLayout
 import dev.patrickgold.florisboard.dictate.DictateRecordingAnimation
 import dev.patrickgold.florisboard.dictate.overlay.DictateAccessibilityService
+import dev.patrickgold.florisboard.dictate.overlay.OverlayClipboardImages
 import dev.patrickgold.florisboard.dictate.audio.AudioSpeedUp
 import dev.patrickgold.florisboard.dictate.audio.DictateAudioSource
 import dev.patrickgold.florisboard.dictate.audio.SmartTurnModel
@@ -126,6 +136,13 @@ fun DictateScreen() = FlorisScreen {
 
     content {
         val navController = LocalNavController.current
+
+        Preference(
+            icon = Icons.Default.Security,
+            title = stringRes(R.string.dictate__permissions_title),
+            summary = stringRes(R.string.dictate__permissions_summary),
+            onClick = { navController.navigate(Routes.Settings.DictatePermissions) },
+        )
 
         // The active providers' display names, for the summary of the providers row. Show both the
         // transcription and (when rewording is on) the rewording provider, since they are configured
@@ -261,6 +278,27 @@ fun DictateScreen() = FlorisScreen {
             title = stringRes(R.string.dictation_shortcut_volume_down_title),
             summary = stringRes(R.string.dictation_shortcut_volume_down_summary),
         )
+        SwitchPreference(
+            prefs.dictate.volumeDownShortcutSingleTap,
+            icon = Icons.Default.Mic,
+            title = stringRes(R.string.dictation_shortcut_volume_down_single_tap_title),
+            summary = stringRes(R.string.dictation_shortcut_volume_down_single_tap_summary),
+            enabledIf = { prefs.dictate.volumeDownShortcutEnabled isEqualTo true },
+        )
+        SwitchPreference(
+            prefs.dictate.volumeDownFollowsForegroundMedia,
+            icon = Icons.AutoMirrored.Filled.VolumeUp,
+            modifier = Modifier.settingsSearchAnchor("dictate__volume_down_foreground_media"),
+            title = stringRes(R.string.dictate__volume_down_foreground_media),
+            summary = stringRes(R.string.dictate__volume_down_foreground_media_summary),
+            enabledIf = { prefs.dictate.volumeDownShortcutEnabled isEqualTo true },
+        )
+        Preference(
+            icon = Icons.Default.Mic,
+            title = stringRes(R.string.dictation_shortcut_volume_down_apps_title),
+            summary = stringRes(R.string.dictation_shortcut_volume_down_apps_summary),
+            onClick = { navController.navigate(Routes.Settings.DictateVolumeDownApps) },
+        )
         val volumeShortcutEnabled by prefs.dictate.volumeDownShortcutEnabled.collectAsState()
         val accessibilityConnected by DictateAccessibilityService.connected.collectAsState()
         if (volumeShortcutEnabled && !accessibilityConnected) {
@@ -269,7 +307,27 @@ fun DictateScreen() = FlorisScreen {
                 onClick = { importContext.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
             )
         }
+        SwitchPreference(
+            prefs.dictate.minimizeKeyboardDuringDictation,
+            icon = Icons.Default.Keyboard,
+            modifier = Modifier.settingsSearchAnchor("dictation_shortcut_minimize_keyboard_title"),
+            title = stringRes(R.string.dictation_shortcut_minimize_keyboard_title),
+            summary = stringRes(R.string.dictation_shortcut_minimize_keyboard_summary),
+        )
 
+        DialogSliderPreference(
+            prefs.dictate.overlayClipboardImageLimit,
+            icon = Icons.Default.Image,
+            modifier = Modifier.settingsSearchAnchor("dictation_clipboard_image_limit_title"),
+            title = stringRes(R.string.dictation_clipboard_image_limit_title),
+            valueLabel = { it.toString() },
+            min = OverlayClipboardImages.MIN_IMAGES,
+            max = OverlayClipboardImages.MAX_IMAGES,
+            stepIncrement = 1,
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ScreenshotFolderPreference()
+        }
         // The floating button keeps its own screen (issue #88).
         Preference(
             icon = Icons.Default.Adjust,
@@ -285,6 +343,55 @@ fun DictateScreen() = FlorisScreen {
             title = stringRes(R.string.dictate__wear_title),
             summary = stringRes(R.string.dictate__wear_summary),
             onClick = { navController.navigate(Routes.Settings.DictateWear) },
+        )
+    }
+}
+
+@Composable
+internal fun ScreenshotFolderPreference() {
+    val context = LocalContext.current
+    val prefs by FlorisPreferenceStore
+    val scope = rememberCoroutineScope()
+    val folder by prefs.dictate.overlayScreenshotFolder.collectAsState()
+    val flag = Intent.FLAG_GRANT_READ_URI_PERMISSION
+    val resolver = context.contentResolver
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        try {
+            resolver.takePersistableUriPermission(uri, flag)
+        } catch (_: SecurityException) {
+            Toast.makeText(context, R.string.dictation_screenshot_folder_error, Toast.LENGTH_SHORT).show()
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            val previous = prefs.dictate.overlayScreenshotFolder.get()
+            prefs.dictate.overlayScreenshotFolder.set(uri.toString())
+            if (previous.isNotEmpty() && previous != uri.toString()) {
+                runCatching { resolver.releasePersistableUriPermission(Uri.parse(previous), flag) }
+            }
+        }
+    }
+    Preference(
+        icon = Icons.Default.Image,
+        modifier = Modifier.settingsSearchAnchor("dictation_screenshot_folder"),
+        title = stringRes(R.string.dictation_screenshot_folder),
+        summary = if (folder.isEmpty()) stringRes(R.string.dictation_screenshot_folder_description)
+        else stringRes(R.string.dictation_screenshot_folder_connected),
+        onClick = {
+            val initial = folder.takeIf { it.isNotEmpty() }?.let(Uri::parse)
+                ?: DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Pictures/Screenshots")
+            picker.launch(initial)
+        },
+    )
+    if (folder.isNotEmpty()) {
+        Preference(
+            title = stringRes(R.string.dictation_screenshot_folder_disconnect),
+            onClick = {
+                scope.launch {
+                    prefs.dictate.overlayScreenshotFolder.set("")
+                    runCatching { resolver.releasePersistableUriPermission(Uri.parse(folder), flag) }
+                }
+            },
         )
     }
 }
@@ -536,12 +643,45 @@ fun DictateOutputScreen() = FlorisScreen {
     val prefs by FlorisPreferenceStore
 
     content {
+        val navController = LocalNavController.current
+        val context = LocalContext.current
         SwitchPreference(
             prefs.dictate.autoEnter,
             icon = Icons.AutoMirrored.Filled.KeyboardReturn,
             modifier = Modifier.settingsSearchAnchor("dictate__auto_enter_title"),
             title = stringRes(R.string.dictate__auto_enter_title),
             summary = stringRes(R.string.dictate__auto_enter_summary),
+        )
+        Preference(
+            icon = Icons.AutoMirrored.Filled.KeyboardReturn,
+            modifier = Modifier.settingsSearchAnchor("dictate__auto_enter_apps_title"),
+            title = stringRes(R.string.dictate__auto_enter_apps_title),
+            summary = stringRes(R.string.dictate__auto_enter_apps_summary),
+            onClick = { navController.navigate(Routes.Settings.DictateAutoEnterApps) },
+        )
+        DialogSliderPreference(
+            prefs.dictate.autoEnterPauseMinutes,
+            modifier = Modifier.settingsSearchAnchor("dictation_auto_enter_reset_title"),
+            title = stringRes(R.string.dictation_auto_enter_reset_title),
+            valueLabel = { context.getString(R.string.dictation_auto_enter_reset_value, it) },
+            summary = { context.getString(R.string.dictation_auto_enter_reset_summary, it) },
+            min = AutoEnterPause.MIN_MINUTES,
+            max = AutoEnterPause.MAX_MINUTES,
+            stepIncrement = 1,
+        )
+        val autoEnterResult by DictateAccessibilityService.lastAutoEnterResult.collectAsState()
+        autoEnterResult?.let { result ->
+            Preference(
+                title = stringRes(R.string.dictation_auto_enter_result_title),
+                summary = listOfNotNull(result.packageName, stringRes(result.message)).joinToString(" · "),
+            )
+        }
+        SwitchPreference(
+            prefs.dictate.alwaysCopyTranscription,
+            icon = Icons.Default.ContentCopy,
+            modifier = Modifier.settingsSearchAnchor("dictate__floating_button_copy_to_clipboard_title"),
+            title = stringRes(R.string.dictate__floating_button_copy_to_clipboard_title),
+            summary = stringRes(R.string.dictation_always_copy_summary),
         )
         SwitchPreference(
             prefs.dictate.instantOutput,

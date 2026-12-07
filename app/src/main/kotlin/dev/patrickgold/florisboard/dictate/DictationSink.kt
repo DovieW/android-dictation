@@ -11,6 +11,7 @@
 package dev.patrickgold.florisboard.dictate
 
 import android.content.Context
+import dev.patrickgold.florisboard.FlorisImeService
 import dev.patrickgold.florisboard.editorInstance
 import dev.patrickgold.florisboard.ime.keyboard.KeyboardManager
 import dev.patrickgold.florisboard.ime.text.key.KeyCode
@@ -83,6 +84,10 @@ interface DictationSink {
      * *ask* the field, and an app that implements no editor action simply refuses (issue #278).
      */
     fun performEnter(): Boolean
+
+    /** Prepares an editor action tied to the destination before committing the transcript. */
+    fun prepareAutoEnter(rules: DictationAppRules, default: Boolean): (suspend (String) -> Boolean)? =
+        if (default) { _ -> performEnter() } else null
 
     /**
      * Removes the last inserted [text] from the field again (undo, issue #133). Only deletes when the
@@ -196,6 +201,20 @@ class ImeDictationSink(context: Context) : DictationSink {
         // so unlike the overlay there is nothing here that can refuse it.
         keyboardManager.inputEventDispatcher.sendDownUp(EnterKeyData)
         return true
+    }
+
+    override fun prepareAutoEnter(
+        rules: DictationAppRules, default: Boolean,
+    ): (suspend (String) -> Boolean)? {
+        val internalField = field()
+        if (internalField != null) return super.prepareAutoEnter(rules, default)
+        val packageName = editorInstance.activeEditorPackage()
+        val connection = FlorisImeService.currentInputConnection() ?: return null
+        if (!rules.enabledFor(packageName, default)) return null
+        return { _ ->
+            field() == null && editorInstance.activeEditorPackage() == packageName &&
+                FlorisImeService.currentInputConnection() === connection && performEnter()
+        }
     }
 
     override fun deleteLastText(text: String): Boolean {

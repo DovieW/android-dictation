@@ -176,7 +176,7 @@ fun DictateSmartbarUi(state: DictateController.UiState, modifier: Modifier = Mod
             is DictateController.UiState.Recording -> RecordingContent(state)
             is DictateController.UiState.Transcribing -> TranscribingContent(state)
             is DictateController.UiState.Rewording -> RewordingContent(state)
-            is DictateController.UiState.Error -> ErrorContent(state)
+            is DictateController.UiState.Error -> if (!state.copiedToClipboard) ErrorContent(state)
             is DictateController.UiState.Interrupted -> InterruptedContent(state)
             is DictateController.UiState.Promo -> PromoContent(state.kind, state.message)
             else -> {}

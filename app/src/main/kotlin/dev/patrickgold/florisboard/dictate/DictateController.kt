@@ -225,6 +225,8 @@ object DictateController {
             val detail: String? = null,
             /** Informational (not a failure), e.g. "no speech detected" — rendered neutral, not red. */
             val neutral: Boolean = false,
+            /** Insertion failed, but Android already confirms the clipboard copy. */
+            val copiedToClipboard: Boolean = false,
         ) : UiState
         /**
          * Offer to send a recording that was interrupted because the keyboard closed mid-recording: the
@@ -298,6 +300,31 @@ object DictateController {
     private const val DEBUG_FORCE_CHANGELOG_NUDGE = false
 
     private val prefs by FlorisPreferenceStore
+    private var overlayAutoEnterOverride: String? = null
+    private var autoEnterPausedForRecording = false
+
+    private fun isAutoEnterTimeoutActive(): Boolean = AutoEnterPause.isActive(
+        now = System.currentTimeMillis(),
+        minutes = prefs.dictate.autoEnterPauseMinutes.get(),
+        pausedAt = prefs.dictate.autoEnterPausedAt.get(),
+        legacyPausedUntil = prefs.dictate.legacyAutoEnterPausedUntil.get(),
+    )
+
+    private fun isAutoEnterPaused(): Boolean = autoEnterPausedForRecording || isAutoEnterTimeoutActive()
+
+    internal fun overlayAutoEnterEnabled(
+        packageName: String?,
+        rules: DictationAppRules = prefs.dictate.autoEnterRules.get(),
+        default: Boolean = prefs.dictate.autoEnter.get(),
+    ): Boolean = !isAutoEnterPaused() &&
+        ((packageName != null && packageName == overlayAutoEnterOverride) || rules.enabledFor(packageName, default))
+
+    internal suspend fun toggleOverlayAutoEnter(packageName: String?) {
+        val pause = overlayAutoEnterEnabled(packageName)
+        autoEnterPausedForRecording = pause
+        overlayAutoEnterOverride = if (pause) null else packageName
+        prefs.dictate.autoEnterPausedAt.set(if (pause) System.currentTimeMillis() else 0L)
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -555,6 +582,9 @@ object DictateController {
      */
     private var outputTarget = OutputTarget.IME
 
+    internal val isRecordingThroughOverlay: Boolean
+        get() = _state.value is UiState.Recording && outputTarget == OutputTarget.OVERLAY
+
     // Haptic feedback (#166) fires on dictation state transitions. Started lazily on the first dictation
     // (so we have an application context for the vibrator), then it observes for the whole process life.
     private var hapticObserverStarted = false
@@ -631,7 +661,7 @@ object DictateController {
             }
             new is UiState.Rewording && new != prev ->
                 new.label.ifBlank { context.getString(R.string.dictate__status_rewording) }
-            new is UiState.Error && new != prev -> new.message
+            new is UiState.Error && new != prev && !new.copiedToClipboard -> new.message
             else -> null
         } ?: return
         DictateAccessibility.announce(context, text)
@@ -1639,6 +1669,8 @@ object DictateController {
         // a screen reader has to speak (#159), and the observer only hears what happens once it runs.
         ensureHapticObserver(appContext)
         if (refuseIfNoCredential(context)) return
+        overlayAutoEnterOverride = null
+        autoEnterPausedForRecording = outputTarget == OutputTarget.OVERLAY && isAutoEnterTimeoutActive()
         // Measured from here to the recorder running and to its first frame (#447): whatever is said
         // before that frame is not in the recording at all.
         val startRequestedAt = SystemClock.elapsedRealtime()
@@ -1709,6 +1741,7 @@ object DictateController {
                     scope.launch { SpeechGate.prewarm(appContext) }
                 }
                 _state.value = UiState.Recording(SystemClock.elapsedRealtime(), accumulatedMs = seedAccumulatedMs)
+                if (isRecordingThroughOverlay) DictateAccessibilityService.onOverlayRecordingStarted()
                 startAudioLevelSampling()
                 // Highlight the live-prompt chip for the duration of a live-prompt recording.
                 _livePromptActive.value = livePromptArmed
@@ -1978,6 +2011,8 @@ object DictateController {
         // Long-press "send with local model" (#228): force this one transcription onto the on-device
         // provider regardless of the configured active provider.
         forceLocal: Boolean = false,
+        // An explicit offline retry also skips all provider-backed transcript processing.
+        offlineOnly: Boolean = false,
         // History (issue #140): [isReplay] re-transcribes already-counted audio (skip stats),
         // [replayHistoryId] updates that stored entry's text in place, [source] tags the origin.
         isReplay: Boolean = false,
@@ -2382,6 +2417,7 @@ object DictateController {
                     capture = capture,
                     latencyTrace = latencyTrace,
                     handedOver = handedOver,
+                    offlineOnly = offlineOnly || fallbackModel != null,
                 )
                 logLatency(latencyTrace, "finalizeCompleted", finalizeStartedNanos)
                 outcome = "success"
@@ -2434,7 +2470,7 @@ object DictateController {
                 }
                 // Exportable failures (too large / bad format) keep the audio regardless of the resend
                 // pref, so it can be saved instead of lost (issue #144).
-                keepAudio = retainFailedAudio(
+                keepAudio = (outputTarget != OutputTarget.OVERLAY || !sensitiveField) && retainFailedAudio(
                     audioFile, live, recordedSeconds,
                     historyId = pendingHistoryId ?: replayHistoryId,
                     force = e.kind in EXPORTABLE_ERROR_KINDS,
@@ -2452,7 +2488,7 @@ object DictateController {
                 if (replayHistoryId == null && pendingHistoryId == null) {
                     pendingHistoryId = recordFailedHistory(appContext, audioFile, account.providerId, historyProviderName, model, historyLanguage, recordedSeconds, historySource, sensitiveField)
                 }
-                keepAudio = retainFailedAudio(
+                keepAudio = (outputTarget != OutputTarget.OVERLAY || !sensitiveField) && retainFailedAudio(
                     audioFile, live, recordedSeconds,
                     historyId = pendingHistoryId ?: replayHistoryId,
                 )
@@ -2518,8 +2554,13 @@ object DictateController {
         capture: HistoryCapture? = null,
         latencyTrace: BatchLatencyTrace? = null,
         handedOver: String = "",
+        offlineOnly: Boolean = false,
     ) {
         swallowedRewording = null // this dictation's own slate (issue #284)
+        if (outputTarget == OutputTarget.OVERLAY && isAutoEnterPaused()) {
+            prefs.dictate.autoEnterPausedAt.set(System.currentTimeMillis())
+            autoEnterPausedForRecording = false
+        }
         // The spoken command word (#139): a transcript that opens with the user's trigger is an
         // instruction, not something to write down — the same thing the live-prompt chip does, said
         // instead of tapped. Checked here rather than per path so every route into this function is
@@ -2527,15 +2568,16 @@ object DictateController {
         // re-reads the same transcript here to take the word off), segmented and the on-device model.
         // Always the whole transcript, as the stream judged it: a preview that was handed over was shown,
         // so it never opened with the trigger, whatever the rest of it happens to start with.
-        val spokenCommand = commandTrigger().takeIf { it.isNotEmpty() }
-            ?.let { CommandTrigger.instructionFor(rawText, it) }
+        val spokenCommand = if (offlineOnly) null else {
+            commandTrigger().takeIf { it.isNotEmpty() }?.let { CommandTrigger.instructionFor(rawText, it) }
+        }
         // A live prompt that cannot be sent — its provider wants a key and has none — becomes a plain
         // dictation, and the notice below says why the text was not reworded. It used to fail after the
         // whole recording, with "Check your API key" right behind "Transcribing…": read by someone on the
         // on-device engine who had taken the unlabelled chip for the dictation button, that said
         // transcription needed a key (e-mail, 2026-10-19). Turning the chip away before the recording was
         // the alternative; it saves the user nothing they wanted, while the transcript is exactly that.
-        val wantsLive = live || spokenCommand != null
+        val wantsLive = !offlineOnly && (live || spokenCommand != null)
         val blocker = if (wantsLive) currentRewordingBlocker() else null
         val isLive = wantsLive && blocker == null
         if (blocker != null) {
@@ -2549,7 +2591,10 @@ object DictateController {
             )
         }
         val text = TranscriptHandover.continuation(handedOver, rawText)
-        val finalText = if (isLive) {
+        val finalText = if (offlineOnly) {
+            _pendingPrompts.value = emptyList()
+            text
+        } else if (isLive) {
             // The spoken transcript is an instruction; send it to GPT (optionally operating on the current
             // selection) and insert the answer instead of the transcript.
             //
@@ -2602,6 +2647,11 @@ object DictateController {
         val outputText = prefs.dictate.customMappings.get().apply(
             if (stopLeftOff) paragraphed.dropLast(1) else paragraphed,
         )
+        val alwaysCopy = outputText.isNotEmpty() && prefs.dictate.alwaysCopyTranscription.get()
+        if (alwaysCopy || (outputText.isNotEmpty() && outputTarget == OutputTarget.OVERLAY)) {
+            // Deduplicate clipboard writes within this result. A previous result's copy can be stale.
+            DictateAccessibilityService.lastClipText = null
+        }
         // The space in front of it, if the field needs one (#443). Kept out of [outputText] on purpose:
         // the history, the re-insert cache and the clipboard copies hold the dictation, not the seam.
         val lead: String
@@ -2635,16 +2685,11 @@ object DictateController {
             if (!isLive) trail = seam.trail(written)
             continues = seam.continues
             if (!edited) casedOutput = written
-            // The always-copy safety net (#214) before the commit, for the reason the batch branch gives:
-            // realtime and long-form dictations from the floating button are inserted here, and this
-            // branch used to skip the setting that promises "every dictation".
-            if (outputTarget == OutputTarget.OVERLAY && outputText.isNotEmpty() &&
-                prefs.dictate.floatingButtonCopyToClipboard.get()
-            ) {
-                copyToSystemClipboard(appContext, outputText)
-            }
             // Off the main thread for the overlay, like every other accessibility write: this one ends
             // in the same resolve-focus-write-verify round trip (see [writeToSink]).
+            val autoEnter = if (outputText.isNotEmpty() && !edited) {
+                outSink.prepareAutoEnter(prefs.dictate.autoEnterRules.get(), prefs.dictate.autoEnter.get())
+            } else null
             val landed = if (outputTarget == OutputTarget.OVERLAY) {
                 withContext(Dispatchers.IO) {
                     outSink.commitDictationFinal(lead + written + trail, realtimeShown.toString())
@@ -2665,18 +2710,8 @@ object DictateController {
             if (!edited) inField = lead + written + trail
             // Not after an edit at the last moment: the user is in the middle of the text, and auto-enter
             // would send it.
-            if (prefs.dictate.autoEnter.get() && outputText.isNotEmpty() && !edited) outSink.performEnter()
+            if (landed) autoEnter?.invoke(lead + written + trail)
         } else {
-            // Safety net (#214): for the floating button, optionally copy every dictation to the system
-            // clipboard so nothing is lost if the accessibility insert is silently swallowed (the known
-            // "green check but no text" case). Done BEFORE the commit on purpose: the paste-fallback captures
-            // the current clipboard as "previous" and restores it 400 ms later, so with our text already on
-            // the clipboard that restore becomes a no-op instead of wiping the copy.
-            if (outputTarget == OutputTarget.OVERLAY && outputText.isNotEmpty() &&
-                prefs.dictate.floatingButtonCopyToClipboard.get()
-            ) {
-                copyToSystemClipboard(appContext, outputText)
-            }
             val seam = seamFor(appContext, outputText)
             lead = seam.lead
             if (!isLive) {
@@ -2687,9 +2722,6 @@ object DictateController {
             val committed = commitOutput(appContext, lead + casedOutput + trail)
             if (committed) latencyTrace?.let { logLatency(it, "outputCommitted") }
             if (committed) inField = lead + casedOutput + trail
-            // Floating button (#156): the accessibility insert can be silently swallowed by some app fields
-            // (Gemini's Compose box, WebViews). Don't flash a false green check — surface an error, and
-            // put the text somewhere the user can actually reach.
             if (!committed && outputTarget == OutputTarget.OVERLAY && outputText.isNotEmpty()) {
                 rememberLastDictation(appContext, outputText)
                 if (capture?.isReplay != true) {
@@ -2698,15 +2730,12 @@ object DictateController {
                 }
                 recordHistory(appContext, outputText, originalForHistory, recordedSeconds, capture, reworded = isLive)
                 discardRetainedAudio()
-                // The clipboard is the recovery route, and only here (issue #277). The old message sent
-                // people to "Reinsert", which lives in the Dictate keyboard — unreachable for exactly the
-                // people who hit this, since they are using the floating button with another keyboard.
-                // Copying on failure alone keeps the clipboard (and the Samsung toast) out of the way of
-                // everyone whose insert works; the always-copy setting (#214) stays what it is.
                 reportOverlayInsertFailure(appContext, committed, outputText)
                 return
             }
         }
+        // A legacy paste may use the clipboard during insertion. Leave the full result there afterward.
+        if (alwaysCopy) copyToSystemClipboard(appContext, outputText)
         // The whole dictation, for what keeps a record of it — the history, the stats, the re-insert cache —
         // while the field gets only the part that was not handed over (#421). [text] is the tail of [rawText].
         val dictated = if (text.length == rawText.length) {
@@ -2747,34 +2776,28 @@ object DictateController {
         }
     }
 
-    /** Copies [text] to the system clipboard — the floating-button always-copy safety net (issue #214). */
-    /**
-     * A floating-button write the field refused: put the text on the clipboard and say so, instead of
-     * flashing a green check over nothing (issue #277).
-     *
-     * Returns whether it handled a failure, so callers can `if (reportOverlayInsertFailure(...)) return`.
-     * Only ever true for [OutputTarget.OVERLAY] — the keyboard writes through its own InputConnection
-     * and cannot silently no-op, and the recognition service has no field of its own.
-     */
+    /** Recovers a refused overlay insert through the clipboard and preserves the failed-insert outcome. */
     private fun reportOverlayInsertFailure(context: Context, committed: Boolean, text: String): Boolean {
         if (committed || outputTarget != OutputTarget.OVERLAY || text.isEmpty()) return false
-        copyToSystemClipboard(context, text)
+        val copied = copyToSystemClipboard(context, text)
         _state.value = UiState.Error(
-            message = context.getString(R.string.dictate__error_overlay_insert_clipboard),
+            message = if (copied) "" else context.getString(R.string.dictation_insert_and_copy_failed),
+            copiedToClipboard = copied,
         )
         return true
     }
 
-    private fun copyToSystemClipboard(context: Context, text: String) {
+    private fun copyToSystemClipboard(context: Context, text: String): Boolean {
         // Already there, so writing it again would buy nothing but a second "copied" notice. This is the
         // normal case on the failure route: the paste attempt put the text on the clipboard moments ago,
         // and then the failure handler goes to copy the very same text as the recovery route.
-        if (DictateAccessibilityService.lastClipText == text) return
-        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+        if (DictateAccessibilityService.lastClipText == text) return true
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
         val copied = runCatching { clipboard.setPrimaryClip(ClipData.newPlainText("Dictate", text)) }
         // Tell the overlay what is on the clipboard now, so a paste-based insert moments later does not
         // write the identical text a second time either.
         if (copied.isSuccess) DictateAccessibilityService.lastClipText = text
+        return copied.isSuccess
     }
 
     // --- Real-time streaming (issue #128) -------------------------------------------------------
@@ -3656,6 +3679,7 @@ object DictateController {
         // Empty result (e.g. silence): nothing to insert — a no-op is a success, not a failed write.
         if (text.isEmpty()) return true
         val sink = sink(context)
+        val autoEnter = sink.prepareAutoEnter(prefs.dictate.autoEnterRules.get(), prefs.dictate.autoEnter.get())
         var committed: Boolean
         // System voice input (#67) returns the whole result at once — no typewriter animation, which only
         // makes sense when we're the one typing into a visible field.
@@ -3675,9 +3699,7 @@ object DictateController {
         }
         // No auto-enter on an empty result (e.g. silence): don't fire a stray newline into the field (#124),
         // and none when nothing landed either (#278) — an Enter on a swallowed insert sends an empty message.
-        if (committed && prefs.dictate.autoEnter.get()) {
-            sink.performEnter()
-        }
+        if (committed) autoEnter?.invoke(text)
         return committed
     }
 
@@ -3890,10 +3912,11 @@ object DictateController {
      * the latch was wrong as soon as the floating button could resend a dictation the keyboard had started
      * (#437): its text went to the keyboard's editor, which was not on screen.
      */
-    fun sendRetainedAudio(context: Context, target: OutputTarget? = null) {
+    fun sendRetainedAudio(context: Context, target: OutputTarget? = null, offline: Boolean = false) {
         if (_state.value !is UiState.Error && _state.value !is UiState.Interrupted &&
             _state.value !is UiState.Idle
         ) return
+        if (offline && !hasOfflineRetryModel(context)) return
         val r = retained
         if (r == null || !r.file.exists() || r.file.length() == 0L) {
             discardRetainedAudio()
@@ -3902,13 +3925,25 @@ object DictateController {
         }
         if (target != null) outputTarget = target else claimKeyboardOutput()
         if (r.reason == RetainReason.INTERRUPTED) scope.launch { clearInterruptedAudioPref() }
-        livePromptArmed = r.wasLive
+        livePromptArmed = r.wasLive && !offline
         // A user-initiated resend of already-captured audio is sent as-is (no silence gate — issue #93).
         // The failure it is retrying already has a history row, so this rewrites that one (#358) rather
         // than filing a second entry for the same recording — the chip and the ↻ in the History panel are
         // the same button on the same audio, and they were disagreeing about that.
-        transcribe(context, r.file, r.seconds, gate = false, replayHistoryId = r.historyId)
+        transcribe(
+            context, r.file, r.seconds, gate = false, forceLocal = offline,
+            offlineOnly = offline, replayHistoryId = r.historyId,
+        )
     }
+
+    internal fun hasOverlayRetry(state: UiState): Boolean =
+        outputTarget == OutputTarget.OVERLAY && state === _state.value &&
+            state is UiState.Error && state.kind != null && !state.neutral &&
+            retained?.reason == RetainReason.FAILED && hasRetainedAudio()
+
+    internal fun hasOfflineRetryModel(context: Context): Boolean = LocalModelManager.isInstalled(
+        context, transcriptionModelFor(context, localTranscriptionAccount(), ProviderRegistry.LOCAL),
+    )
 
     /**
      * Exports the kept recording to the public Downloads folder (issue #144), so a dictation that failed

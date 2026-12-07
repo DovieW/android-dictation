@@ -1144,7 +1144,7 @@
     <string name="apptour63__intro_body">Point the camera at printed text and it lands in the field. The cursor, the selection and the clipboard finally share one panel. Any Smartbar button can carry a second action under a long press. And offline dictation has models that actually fit on a phone.</string>
     <string name="apptour63__scan_eyebrow">New: scan text</string>
     <string name="apptour63__scan_title">Printed text, straight into the field</string>
-    <string name="apptour63__scan_body">An IBAN off a letter, a serial number off a box, an address off a parcel: point the camera at it and the text arrives where you were typing, instead of being read out and typed again. It is recognised on this device — nothing is uploaded and no provider is involved. Dictate never asks for the camera permission either: the system camera takes the photo and hands back that one picture, which is deleted as soon as it has been read.</string>
+    <string name="apptour63__scan_body">An IBAN off a letter, a serial number off a box, an address off a parcel: point the camera at it and the text arrives where you were typing, instead of being read out and typed again. It is recognised on this device — nothing is uploaded and no provider is involved. For text scanning, the system camera takes the photo and hands back that one picture, which is deleted as soon as it has been read.</string>
     <string name="apptour63__editing_eyebrow">New: editing panel</string>
     <string name="apptour63__editing_title">Cursor, selection and clipboard in one place</string>
     <string name="apptour63__editing_body">All of it existed already, spread across eleven keys you had to know were there. Now it is one panel: move by character, word or line, select, copy, paste, undo. Holding a key repeats it instead of asking for eleven taps. And the number pad can be asked for by name now, rather than only being stumbled into by a gesture nobody had bound.</string>
@@ -2486,6 +2486,11 @@
     <string name="dictate__output_group" comment="Group title for output-behavior settings">Output</string>
     <string name="dictate__auto_enter_title" comment="Setting: press Enter after a transcription">Auto-enter</string>
     <string name="dictate__auto_enter_summary" comment="Summary for the auto-enter setting">Press Enter automatically after a transcription is inserted</string>
+    <string name="dictate__auto_enter_apps_title">Auto-enter by app</string>
+    <string name="dictate__auto_enter_apps_summary">Choose which apps press Enter after dictation</string>
+    <string name="dictate__auto_enter_app_default">Use default</string>
+    <string name="dictate__auto_enter_app_enabled">Press Enter</string>
+    <string name="dictate__auto_enter_app_disabled">Leave as draft</string>
     <string name="dictate__instant_output_title" comment="Setting: insert the whole transcription at once">Instant output</string>
     <string name="dictate__instant_output_summary" comment="Summary for the instant output setting">Insert the whole text at once; turn off to type it out gradually</string>
     <string name="dictate__output_speed_title" comment="Setting: speed of the typing-out animation">Typing speed</string>

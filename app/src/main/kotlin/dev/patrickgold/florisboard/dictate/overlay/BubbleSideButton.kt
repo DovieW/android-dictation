@@ -20,13 +20,10 @@ import dev.patrickgold.florisboard.ime.input.InputFeedbackActivationMode
 import dev.patrickgold.jetpref.datastore.model.PreferenceData
 
 /**
- * A small button the floating button can carry beside it, ticked in its settings' "Extra buttons" dialog.
+ * Optional overlay controls listed in the "Extra buttons" dialog in declaration order.
  *
- * Cancel and pause stand there while a recording runs, undo right after a dictation, so at most two of
- * them are on screen at a time. Declaration order is the order of the dialog and the order outwards
- * from the bubble: cancel keeps the spot right beside it that it has always had, and pause comes after it,
- * or takes that spot when cancel is not wanted. A long-form dictation puts its Next button in pause's
- * place, ticked or not (#460), so it is not one of these.
+ * Cancel sits below the pill during recording. Pause sits beside the pill while recording, and Undo
+ * takes that position after a dictation. Long-form dictation uses the Pause position for Next (#460).
  *
  * One preference per button rather than a stored list, for the reason [BubbleMenuAction] gives.
  */

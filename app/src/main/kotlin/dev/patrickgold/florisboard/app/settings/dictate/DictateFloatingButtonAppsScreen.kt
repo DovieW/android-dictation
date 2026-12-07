@@ -13,6 +13,7 @@ package dev.patrickgold.florisboard.app.settings.dictate
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Drawable
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +28,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -35,6 +37,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,9 +55,14 @@ import androidx.compose.ui.unit.dp
 import dev.patrickgold.florisboard.R
 import dev.patrickgold.florisboard.app.FlorisPreferenceStore
 import dev.patrickgold.florisboard.dictate.DictateFloatingButtonAppScope
+import dev.patrickgold.florisboard.dictate.DictationAppRules
+import dev.patrickgold.florisboard.dictate.VolumeDownAction
+import dev.patrickgold.florisboard.dictate.VolumeDownAppRules
 import dev.patrickgold.florisboard.dictate.overlay.BubbleApps
 import dev.patrickgold.florisboard.lib.compose.FlorisScreen
 import dev.patrickgold.jetpref.datastore.model.collectAsState
+import dev.patrickgold.jetpref.datastore.model.PreferenceData
+import dev.patrickgold.jetpref.datastore.ui.SwitchPreference
 import dev.patrickgold.jetpref.material.ui.JetPrefListItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -226,6 +234,143 @@ private fun DictateFloatingButtonAppScope.labelRes(): Int = when (this) {
     DictateFloatingButtonAppScope.ALL -> R.string.dictate__floating_button_apps_scope_all
     DictateFloatingButtonAppScope.ONLY_SELECTED -> R.string.dictate__floating_button_apps_scope_only
     DictateFloatingButtonAppScope.EXCEPT_SELECTED -> R.string.dictate__floating_button_apps_scope_except
+}
+
+@Composable
+fun DictateAutoEnterAppsScreen() {
+    val prefs by FlorisPreferenceStore
+    DictateAppRulesScreen(
+        R.string.dictate__auto_enter_apps_title,
+        prefs.dictate.autoEnterRules,
+        DictationAppRules::overrides,
+        DictationAppRules::withRule,
+        mapOf(
+            null to R.string.dictate__auto_enter_app_default,
+            true to R.string.dictate__auto_enter_app_enabled,
+            false to R.string.dictate__auto_enter_app_disabled,
+        ),
+    )
+}
+
+@Composable
+fun DictateVolumeDownAppsScreen() {
+    val prefs by FlorisPreferenceStore
+    val onlySelected by prefs.dictate.volumeDownShortcutOnlySelectedApps.collectAsState()
+    DictateAppRulesScreen(
+        R.string.dictation_shortcut_volume_down_apps_title,
+        prefs.dictate.volumeDownShortcutAppRules,
+        VolumeDownAppRules::overrides,
+        VolumeDownAppRules::withRule,
+        mapOf(
+            VolumeDownAction.DEFAULT to R.string.dictation_shortcut_volume_down_app_default,
+            VolumeDownAction.HOLD to R.string.dictation_shortcut_volume_down_app_hold,
+            VolumeDownAction.TAP to R.string.dictation_shortcut_volume_down_app_tap,
+            VolumeDownAction.LOWER_VOLUME to R.string.dictation_shortcut_volume_down_app_disabled,
+        ),
+        unconfiguredLabel = if (onlySelected) R.string.dictation_shortcut_volume_down_app_disabled
+            else R.string.dictation_shortcut_volume_down_app_default,
+        clearRule = true,
+    ) {
+        SwitchPreference(
+            prefs.dictate.volumeDownShortcutOnlySelectedApps,
+            title = stringRes(R.string.dictation_shortcut_volume_down_apps_allowlist_title),
+            summary = stringRes(R.string.dictation_shortcut_volume_down_apps_allowlist_summary),
+        )
+    }
+}
+
+@Composable
+private fun <T : Any, Rule : Any> DictateAppRulesScreen(
+    @StringRes titleRes: Int,
+    preference: PreferenceData<T>,
+    rulesFor: (T) -> Map<String, Rule>,
+    withRule: (T, String, Rule?) -> T,
+    choices: Map<Rule?, Int>,
+    @StringRes unconfiguredLabel: Int = R.string.dictate__auto_enter_app_default,
+    clearRule: Boolean = false,
+    header: @Composable () -> Unit = {},
+) = FlorisScreen {
+    title = stringRes(titleRes)
+    scrollable = false
+
+    content {
+        val context = LocalContext.current
+        val coroutineScope = rememberCoroutineScope()
+        val settings by preference.collectAsState()
+        val rules = rulesFor(settings)
+        val initiallyConfigured = remember { rules.keys }
+        val installed by produceState<List<InstalledApp>?>(null, context) {
+            value = withContext(Dispatchers.IO) { loadInstalledApps(context, initiallyConfigured) }
+                .sortedWith(compareBy({ it.pkg !in initiallyConfigured }, { it.label.lowercase() }))
+        }
+        var query by remember { mutableStateOf("") }
+        var editing by remember { mutableStateOf<InstalledApp?>(null) }
+        val term = query.trim()
+        val filtered = installed?.filter { it.label.contains(term, ignoreCase = true) || it.pkg.contains(term, ignoreCase = true) }
+        Column(Modifier.fillMaxSize()) {
+            header()
+            TextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text(stringRes(R.string.dictate__floating_button_apps_search)) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                singleLine = true,
+            )
+            when {
+                filtered == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(16.dp))
+                filtered.isEmpty() -> Text(
+                    stringRes(R.string.dictate__floating_button_apps_none, "search_term" to query),
+                    modifier = Modifier.padding(16.dp),
+                )
+                else -> LazyColumn(Modifier.weight(1f)) {
+                    items(filtered, key = { it.pkg }) { app ->
+                        JetPrefListItem(
+                            modifier = Modifier.rippleClickable { editing = app },
+                            icon = {
+                                val icon = app.icon
+                                if (icon != null) FlorisCanvasIcon(icon, Modifier.size(32.dp))
+                                else Spacer(Modifier.size(32.dp))
+                            },
+                            text = app.label,
+                            secondaryText = stringRes(choices[rules[app.pkg]] ?: unconfiguredLabel),
+                        )
+                    }
+                }
+            }
+        }
+        editing?.let { app ->
+            fun choose(rule: Rule?) {
+                editing = null
+                coroutineScope.launch {
+                    preference.set(withRule(preference.get(), app.pkg, rule))
+                }
+            }
+            AlertDialog(
+                onDismissRequest = { editing = null },
+                title = { Text(app.label) },
+                text = {
+                    Column {
+                        for ((choice, label) in choices) {
+                            JetPrefListItem(
+                                modifier = Modifier.rippleClickable { choose(choice) },
+                                icon = { RadioButton(selected = rules[app.pkg] == choice, onClick = null) },
+                                text = stringRes(label),
+                            )
+                        }
+                    }
+                },
+                dismissButton = {
+                    if (clearRule && app.pkg in rules) {
+                        TextButton(onClick = { choose(null) }) {
+                            Text(stringRes(R.string.dictation_shortcut_volume_down_clear_rule))
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { editing = null }) { Text(stringRes(android.R.string.cancel)) } },
+            )
+        }
+    }
 }
 
 /** One row of the picker. [icon] is null when the system will not hand one over. */

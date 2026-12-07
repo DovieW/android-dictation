@@ -11,6 +11,9 @@
 package dev.patrickgold.florisboard.dictate.overlay
 
 import dev.patrickgold.florisboard.dictate.DictationSink
+import dev.patrickgold.florisboard.dictate.DictationAppRules
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * [DictationSink] backed by [DictateAccessibilityService]. Used by the floating dictation button
@@ -35,6 +38,13 @@ class AccessibilitySink : DictationSink {
     override fun textAfterCursor(length: Int): String? = DictateAccessibilityService.textAfterCursor(length)
 
     override fun performEnter(): Boolean = DictateAccessibilityService.performEnter()
+
+    override fun prepareAutoEnter(
+        rules: DictationAppRules, default: Boolean,
+    ): (suspend (String) -> Boolean)? {
+        val action = DictateAccessibilityService.prepareAutoEnter(rules, default) ?: return null
+        return { text -> withContext(Dispatchers.IO) { action(text) } }
+    }
 
     override fun deleteLastText(text: String): Boolean =
         DictateAccessibilityService.deleteLastText(text)

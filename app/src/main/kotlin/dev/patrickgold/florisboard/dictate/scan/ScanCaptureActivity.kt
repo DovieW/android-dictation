@@ -10,7 +10,9 @@
 
 package dev.patrickgold.florisboard.dictate.scan
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
@@ -29,12 +31,8 @@ import kotlinx.coroutines.withContext
  * Invisible trampoline for the scan panel (issue #390): opens the system camera or the photo picker,
  * leaves the photo and a note in the cache, and finishes.
  *
- * **It declares no permission and needs none.** An app that does not declare `CAMERA` may still fire
- * `ACTION_IMAGE_CAPTURE` — the system camera app takes the picture and hands the file back — and the
- * photo picker was built precisely so that reading one image never costs access to all of them. The
- * moment this app declared `CAMERA`, the intent would start demanding it be granted, so the absence is
- * load-bearing, not an oversight. This is what made #390 possible at all, under the rule #316 set: a
- * feature is not worth a permission that sits in the manifest forever, for everyone.
+ * Android requires the camera grant for ACTION_IMAGE_CAPTURE once the app declares it for the
+ * recording overlay. Selecting an existing photo uses the photo picker.
  *
  * Recognition deliberately does **not** happen here. The panel shows the photo, so the bitmap has to
  * reach the keyboard anyway, and doing the work there means the panel is on screen with a spinner
@@ -67,6 +65,10 @@ class ScanCaptureActivity : ComponentActivity() {
         }
     }
 
+    private val requestCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchScan(pickExisting = false) else finishWith(ScanStatus.CANCELLED)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         sourcePackage = intent.getStringExtra(EXTRA_SOURCE_PACKAGE)
@@ -75,6 +77,15 @@ class ScanCaptureActivity : ComponentActivity() {
         // for a picture they have already got.
         if (savedInstanceState != null) return
 
+        val pickExisting = intent.getBooleanExtra(EXTRA_PICK_EXISTING, false)
+        if (!pickExisting && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestCamera.launch(Manifest.permission.CAMERA)
+        } else {
+            launchScan(pickExisting)
+        }
+    }
+
+    private fun launchScan(pickExisting: Boolean) {
         val prepared = ScanHandoff.prepare(this)
         if (prepared == null) {
             finishWith(ScanStatus.FAILED)
@@ -82,7 +93,7 @@ class ScanCaptureActivity : ComponentActivity() {
         }
         val (_, uri) = prepared
         val launched = runCatching {
-            if (intent.getBooleanExtra(EXTRA_PICK_EXISTING, false)) {
+            if (pickExisting) {
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             } else {
                 camera.launch(uri)
