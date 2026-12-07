@@ -46,7 +46,7 @@ class AdaptiveBrightnessTile : TileService() {
 
     private fun toggle() {
         if (!Settings.System.canWrite(this)) {
-            openPermissionSettings(ModSystemSettings.permissionIntent(this))
+            openPermissionSettings()
             return
         }
         val enableAdaptive = !ModSystemSettings.readSwitch(this, mode)
@@ -81,7 +81,8 @@ class AdaptiveBrightnessTile : TileService() {
     }
 
     @Suppress("DEPRECATION")
-    private fun openPermissionSettings(intent: Intent) {
+    private fun openPermissionSettings() {
+        val intent = ModSystemSettings.permissionIntent(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val pending = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
             startActivityAndCollapse(pending)
