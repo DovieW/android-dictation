@@ -13,9 +13,9 @@
     <string name="dictate__permissions_notifications_description">Show progress for recording and model downloads.</string>
     <string name="dictate__permissions_accessibility">Accessibility</string>
     <string name="dictate__permissions_accessibility_description">Use the Volume Down shortcut and insert text in other apps.</string>
-    <string name="dictate__permissions_accessibility_disclosure">The accessibility service detects the app and text field on screen, handles the volume shortcut, and inserts your dictation into the current app. Turn on Dovie’s Dictation under Installed apps.</string>
+    <string name="dictate__permissions_accessibility_disclosure">The accessibility service detects the app and text field on screen, handles the volume shortcut, and inserts your dictation into the current app. Turn on %1$s under Installed apps.</string>
     <string name="dictate__permissions_media_title">Notification access for media</string>
-    <string name="dictate__permissions_media_service">Dovie’s Dictation media detection</string>
+    <string name="dictate__permissions_media_service">Android Mods media detection</string>
     <string name="dictate__permissions_media_description">Check whether the app on screen is playing media. Dictation uses playback state and leaves notification contents unread.</string>
     <string name="dictate__permissions_app_info">Android app settings</string>
     <string name="dictate__permissions_app_info_description">Manage permissions you previously denied and other system settings.</string>
@@ -28,7 +28,7 @@
     <string name="dictation_camera_pasting_photo">Pasting photo</string>
     <string name="dictation_camera_paste_requested">Photo captured. Paste requested.</string>
     <string name="dictation_camera_ready">Camera ready. Tap the camera button to take a photo.</string>
-    <string name="dictation_camera_permission">Allow camera access in Dovie’s Dictation app permissions.</string>
+    <string name="dictation_camera_permission">Allow camera access in Android app settings.</string>
     <string name="dictation_camera_failed">Couldn’t take a rear-camera photo</string>
     <string name="dictation_clipboard_image">Paste clipboard image</string>
     <string name="dictation_clipboard_image_empty">No clipboard images available</string>

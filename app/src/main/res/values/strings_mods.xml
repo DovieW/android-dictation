@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mods__dictation">Dictation</string>
+    <string name="mods__dictation_summary">Configure volume shortcuts, transcription, and the recording overlay.</string>
+    <string name="mods__all_settings">All settings</string>
+</resources>

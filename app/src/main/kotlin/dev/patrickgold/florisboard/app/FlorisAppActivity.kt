@@ -180,7 +180,7 @@ class FlorisAppActivity : ComponentActivity() {
         // would rebuild the graph and reset the back stack (which is why finishing setup used to drop
         // any onward navigation). Completing setup navigates explicitly instead.
         val startDestination = remember {
-            if (isImeSetUp) Routes.Settings.Home::class else Routes.Setup.Screen::class
+            if (isImeSetUp) Routes.Settings.ModsHome::class else Routes.Setup.Screen::class
         }
 
         CompositionLocalProvider(

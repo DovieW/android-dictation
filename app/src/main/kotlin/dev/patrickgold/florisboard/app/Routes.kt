@@ -50,6 +50,7 @@ import dev.patrickgold.florisboard.app.ext.ExtensionListScreen
 import dev.patrickgold.florisboard.app.ext.ExtensionListScreenType
 import dev.patrickgold.florisboard.app.ext.ExtensionViewScreen
 import dev.patrickgold.florisboard.app.settings.HomeScreen
+import dev.patrickgold.florisboard.app.settings.ModsHomeScreen
 import dev.patrickgold.florisboard.app.settings.search.SettingsSearchScreen
 import dev.patrickgold.florisboard.app.settings.about.AboutScreen
 import dev.patrickgold.florisboard.app.settings.about.DataAttributionsScreen
@@ -132,6 +133,10 @@ object Routes {
     }
 
     object Settings {
+        @Serializable
+        @Deeplink("settings/mods")
+        object ModsHome
+
         @Serializable
         @Deeplink("settings/home")
         object Home
@@ -417,6 +422,7 @@ object Routes {
         ) {
             composable<Setup.Screen> { SetupScreen() }
 
+            composableWithDeepLink(Settings.ModsHome::class) { ModsHomeScreen() }
             composableWithDeepLink(Settings.Home::class) { HomeScreen() }
             composableWithDeepLink(Settings.Search::class) { SettingsSearchScreen() }
 

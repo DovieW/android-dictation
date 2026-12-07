@@ -653,7 +653,7 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
             contentDescription = context.getString(R.string.dictation_shortcut_settings)
             setOnClickListener {
                 if (floatingButtonTapBuzzes(context, prefs)) vibrateTap()
-                openSettingsScreen("settings/dictate")
+                openSettingsScreen("settings/mods")
             }
         }
         val lp = createRecordingControlParams("Dictation settings gear").apply {
@@ -1542,7 +1542,7 @@ class DictateBubbleController(private val service: DictateAccessibilityService) 
         BubbleMenuAction.LANGUAGE -> Unit // its rows set the language themselves; see addPromptMenu
         BubbleMenuAction.TRANSCRIBE_FILE -> launchFromBubble(TranscribeShareActivity.pickIntent(context))
         BubbleMenuAction.HISTORY -> openSettingsScreen("settings/dictate/history")
-        BubbleMenuAction.SETTINGS -> openSettingsScreen("settings/dictate")
+        BubbleMenuAction.SETTINGS -> openSettingsScreen("settings/mods")
     }
 
     /**

@@ -1,7 +1,12 @@
-# Dovie’s Dictation
+# Dovie’s Android Mods
 
-Dovie’s Dictation is a fork of [Dictate Keyboard](https://github.com/DevEmperor/DictateKeyboard)
-that can dictate into your current app with the keyboard you already use.
+Dovie’s Android Mods starts with Dovie’s Dictation, a fork of
+[Dictate Keyboard](https://github.com/DevEmperor/DictateKeyboard) that can dictate into your current
+app with the keyboard you already use.
+
+Open the recording overlay’s gear to reach the Android Mods home. It links to dictation settings,
+permissions, and the existing file-based backup and restore tools. The launcher stays available as
+a dictation trigger for shortcuts such as Samsung RegiStar.
 
 1. Open Dovie’s Dictation, grant microphone access, choose a transcription provider or download
    an on-device model, and enable its accessibility service.

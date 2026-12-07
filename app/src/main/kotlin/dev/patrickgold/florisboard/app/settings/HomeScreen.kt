@@ -85,7 +85,6 @@ import org.florisboard.lib.compose.stringRes
 @Composable
 fun HomeScreen() = FlorisScreen {
     title = stringRes(R.string.settings__home__title)
-    navigationIconVisible = false
     previewFieldVisible = true
 
     val navController = LocalNavController.current
@@ -119,43 +118,7 @@ fun HomeScreen() = FlorisScreen {
             )
         }
 
-        // Settings that could not be read at start were kept instead of written over (#383). This is the
-        // way back to them, offered until they are restored or discarded.
-        val settingsUnreadable by PreferenceRecovery.pending.collectAsState()
-        var showRecoveryDialog by remember { mutableStateOf(false) }
-        val recoveryScope = rememberCoroutineScope()
-        if (settingsUnreadable) {
-            FlorisErrorCard(
-                modifier = Modifier.padding(8.dp),
-                showIcon = false,
-                text = stringRes(R.string.dictate__settings_unreadable_card),
-                onClick = { showRecoveryDialog = true },
-            )
-        }
-        if (showRecoveryDialog) {
-            JetPrefAlertDialog(
-                title = stringRes(R.string.dictate__settings_unreadable_title),
-                confirmLabel = stringRes(R.string.action__restore),
-                onConfirm = {
-                    showRecoveryDialog = false
-                    recoveryScope.launch {
-                        PreferenceRecovery.restore(context).onFailure {
-                            context.showLongToast(R.string.dictate__settings_restore_failed)
-                        }
-                    }
-                },
-                // Delete, not Discard: several translations of Discard read the same as Cancel beside it.
-                neutralLabel = stringRes(R.string.action__delete),
-                onNeutral = {
-                    showRecoveryDialog = false
-                    PreferenceRecovery.discard(context)
-                },
-                dismissLabel = stringRes(R.string.action__cancel),
-                onDismiss = { showRecoveryDialog = false },
-            ) {
-                Text(stringRes(R.string.dictate__settings_unreadable_message))
-            }
-        }
+        SettingsRecoveryNotice()
 
         // Passive dictation-stats summary (issue #142): appears once the user has dictated, taps through
         // to the full statistics screen. No interruption — just a glanceable "time saved".
@@ -341,5 +304,47 @@ private fun homeDuration(totalSeconds: Long): String {
         h > 0 -> if (m > 0) "${h}h ${m}m" else "${h}h"
         m > 0 -> "${m}m"
         else -> "${s}s"
+    }
+}
+
+@Composable
+internal fun SettingsRecoveryNotice() {
+    val context = LocalContext.current
+    // Settings that could not be read at start were kept instead of written over (#383). This is the
+    // way back to them, offered until they are restored or discarded.
+    val settingsUnreadable by PreferenceRecovery.pending.collectAsState()
+    var showRecoveryDialog by remember { mutableStateOf(false) }
+    val recoveryScope = rememberCoroutineScope()
+    if (settingsUnreadable) {
+        FlorisErrorCard(
+            modifier = Modifier.padding(8.dp),
+            showIcon = false,
+            text = stringRes(R.string.dictate__settings_unreadable_card),
+            onClick = { showRecoveryDialog = true },
+        )
+    }
+    if (showRecoveryDialog) {
+        JetPrefAlertDialog(
+            title = stringRes(R.string.dictate__settings_unreadable_title),
+            confirmLabel = stringRes(R.string.action__restore),
+            onConfirm = {
+                showRecoveryDialog = false
+                recoveryScope.launch {
+                    PreferenceRecovery.restore(context).onFailure {
+                        context.showLongToast(R.string.dictate__settings_restore_failed)
+                    }
+                }
+            },
+            // Delete, not Discard: several translations of Discard read the same as Cancel beside it.
+            neutralLabel = stringRes(R.string.action__delete),
+            onNeutral = {
+                showRecoveryDialog = false
+                PreferenceRecovery.discard(context)
+            },
+            dismissLabel = stringRes(R.string.action__cancel),
+            onDismiss = { showRecoveryDialog = false },
+        ) {
+            Text(stringRes(R.string.dictate__settings_unreadable_message))
+        }
     }
 }

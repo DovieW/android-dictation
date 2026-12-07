@@ -1,5 +1,5 @@
 <resources>
-    <string name="floris_app_name" translatable="false">Dovie\'s Dictation</string>
+    <string name="floris_app_name" translatable="false">Dovie\'s Android Mods</string>
     <item name="app_name_full" translatable="false" type="string">@string/floris_app_name</item>
 
     <!--

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
@@ -81,15 +82,24 @@ class DictationShortcutActivity : ComponentActivity() {
 
     private fun registerSettingsShortcut() {
         val shortcuts = getSystemService(ShortcutManager::class.java)
-        if (shortcuts.dynamicShortcuts.any { it.id == "dictation-settings" }) return
+        val existing = shortcuts.dynamicShortcuts.firstOrNull { it.id == "dictation-settings" }
+        if (existing?.intent?.dataString == DICTATION_SETTINGS_URI) return
         val settings = ShortcutInfo.Builder(this, "dictation-settings")
             .setShortLabel(getString(R.string.dictation_shortcut_settings))
-            .setIntent(Intent(Intent.ACTION_VIEW, null, this, FlorisAppActivity::class.java))
+            .setIntent(
+                Intent(Intent.ACTION_VIEW, Uri.parse(DICTATION_SETTINGS_URI), this, FlorisAppActivity::class.java)
+                    .addCategory(Intent.CATEGORY_BROWSABLE),
+            )
             .build()
-        shortcuts.addDynamicShortcuts(listOf(settings))
+        if (existing == null) {
+            shortcuts.addDynamicShortcuts(listOf(settings))
+        } else {
+            shortcuts.updateShortcuts(listOf(settings))
+        }
     }
 
     companion object {
         internal const val EXTRA_HARDWARE_SHORTCUT = "hardwareShortcut"
+        private const val DICTATION_SETTINGS_URI = "ui://florisboard/settings/dictate"
     }
 }

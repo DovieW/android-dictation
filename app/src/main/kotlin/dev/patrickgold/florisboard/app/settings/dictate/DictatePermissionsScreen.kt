@@ -151,7 +151,14 @@ fun DictatePermissionsScreen() = FlorisScreen {
             AlertDialog(
                 onDismissRequest = { showAccessibilityDisclosure = false },
                 title = { Text(stringResource(R.string.dictate__permissions_accessibility)) },
-                text = { Text(stringResource(R.string.dictate__permissions_accessibility_disclosure)) },
+                text = {
+                    Text(
+                        stringResource(
+                            R.string.dictate__permissions_accessibility_disclosure,
+                            stringResource(R.string.floris_app_name),
+                        ),
+                    )
+                },
                 confirmButton = {
                     TextButton(onClick = {
                         showAccessibilityDisclosure = false
